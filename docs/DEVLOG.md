@@ -60,3 +60,14 @@ the bot is and what actually runs, a [docs index](README.md), this devlog, [arch
 committed, moved the logo to `assets/brand/`, and made the source package an explicit allowlist after finding it
 picked up local agent settings. No behaviour changed. The v1 code, `FEATURE_PLAN.md` and the migration guide are
 left for plan task 1, which retires them.
+
+## 2026-12-09, v1 retired, bot skeleton reset
+
+Plan task 1. Removed the v1 code: Copycat, the Neo4j graph, analytics, culture, catch-up, bonds, visualization,
+text and event modules, their slash commands and tests, the session tracker, the log-cleanup and init-db scripts,
+`deploy/`, `FEATURE_PLAN.md` and the migration guide. The CatBoost ranker, its training script and its feature
+test moved to `experiments/legacy_catboost/` as reference only; it no longer runs until spec 2 adapts it.
+Dropped the Neo4j, CatBoost, matplotlib, Pillow, orjson and networkx dependencies (CatBoost stays in an
+`experiments` dependency group). Rewrote the config, logger, context, main and doctor to a skeleton that reads
+Postgres and Qdrant settings and serves `/help`; the database, ingestion and privacy gate follow in later tasks.
+`docker-compose.yml` and the `Dockerfile` still describe v1 and are replaced later in the plan.

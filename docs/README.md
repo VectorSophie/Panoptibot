@@ -3,11 +3,11 @@
 **Use it**
 - [README](../README.md#run-it): install, configure, run, check.
 - [Privacy](privacy.md): what is collected, what never is, opting out.
-- [v1 deployment guide](migration-guide.md): Neo4j, systemd and Docker setup for the version on `master`. Replaced
-  by the 2.0 runbook (`docs/deploy.md`) in the foundation plan's last task.
+- v1 deployment guide: removed in task 1, in git history before this commit. The 2.0 runbook arrives in the
+  foundation plan's last task.
 
 **Understand it**
-- [Architecture](architecture.md): repository layout, v1, the 2.0 foundation.
+- [Architecture](architecture.md): repository layout, what v1 was, the 2.0 foundation.
 - Specs, one per stage of 2.0 ([all specs and plans](superpowers/)):
   1. Foundation: [spec](superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md),
      [plan](superpowers/plans/2026-12-09-panoptibot-2-foundation.md). Not implemented yet.
