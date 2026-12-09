@@ -89,6 +89,7 @@ Postgres and Qdrant run from Compose (set `POSTGRES_PASSWORD` and `QDRANT_API_KE
 
 ```bash
 docker compose up -d postgres qdrant
+uv run panoptibot-init-db       # apply migrations; also creates the read-only ML role if ML_DB_PASSWORD is set
 ```
 
 To run the database tests, export `TEST_DATABASE_URL` pointing at the `postgres` maintenance database on that
