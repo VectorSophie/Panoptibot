@@ -1,0 +1,17 @@
+# Panoptibot data scope: the policy members read via /privacy, and the config the bot enforces.
+# Any change requires bumping `version`; the notice period then runs again for the new version.
+# Revoking consent = set approved = false (content collection pauses immediately).
+version = 1
+approved = false                      # both admins agree, then set true (gate step 1)
+guild_id = 0                          # set at deploy: the one server
+announce_channel_id = 0               # set at deploy: where the policy notice is posted
+notice_days = 7
+
+[channels]
+include = []                          # explicit allowlist of text/forum channel IDs; threads inherit
+exclude_categories = []               # category IDs that are never collected
+
+[processing]
+locations = ["bot-host", "gpu-host"] # our machines, Tailscale-only
+external_apis = false                 # must stay false
+publish_model_weights = false         # must stay false
