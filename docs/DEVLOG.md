@@ -121,7 +121,7 @@ that are not committed. Nothing is installed or deployed yet.
 
 ## 2026-12-09, Foundation implemented, not yet deployed
 
-Plan tasks 5 to 7 and 11 had no entries above; this one covers the ingestion work and the finish. Built: the ingest store
+Plan tasks 5 to 7 and 11. Built: the ingest store
 (messages, reactions, members, channels, cursors), the reconciler (resumable backfill, catch-up, verify, content fill),
 the live Discord handlers, a doctor that checks the logs directory, the scope file and the database, the Docker image
 and the deployment runbook in `docs/deploy.md`. All 82 tests pass against a real Postgres. Nothing is deployed and the
