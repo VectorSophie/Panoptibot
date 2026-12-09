@@ -44,7 +44,7 @@ Panoptibot is between versions. Nothing below the first row is running yet.
 
 | Part | State |
 |---|---|
-| v1 (`master`): Neo4j activity graph, admin analytics commands, Copycat away-replies, CatBoost ranker for `/summary` | Built. **Down since 2026-08-27** (Neo4j stopped, so the bot crashed on start). Being retired. |
+| v1 (`master`): Neo4j activity graph, admin analytics commands, Copycat away-replies, CatBoost ranker for `/summary` | Retired on this branch (still on `master`). It has been down since 2026-08-27, when Neo4j stopped and the bot crashed on start. |
 | 2.0 spec 1, Foundation: Postgres + Qdrant, lossless ingestion, privacy gate, watchdog | [Designed](docs/superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md) and [planned](docs/superpowers/plans/2026-12-09-panoptibot-2-foundation.md). Not implemented. |
 | 2.0 spec 2, Analysis core: episodes, lore evolution, chronicle, culture atlas, model program | Direction decided ([spec 1, section 11](docs/superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md#11-carried-into-spec-2-decided-2026-12-09-binding-input)). Not specified. |
 | 2.0 spec 3, Public surface: The Weekly Observer, recall, time capsule | Planned. Not specified. |
@@ -76,19 +76,16 @@ through history to fill whatever was missed while the bot was down. All later an
 
 ## Run it
 
-This branch still holds the v1 code. The 2.0 foundation replaces it task by task (see the plan), and these
-instructions change with it.
+The v1 code is gone from this branch. The 2.0 foundation is being built task by task (see the plan), and the
+bot currently starts with only `/help`. The 2.0 runbook arrives in the plan's last task (task 11).
 
 ```bash
 uv sync
-cp .env.example .env            # Discord token, admin channel, Neo4j credentials
-docker compose up -d            # v1: neo4j + bot
 uv run panoptibot-doctor        # preflight checks
 dev/check.sh                    # tests, compile, entry points, build, doc links
 ```
 
-The bot needs the Message Content and Server Members privileged intents. The full v1 deployment guide is
-[docs/migration-guide.md](docs/migration-guide.md); the 2.0 runbook arrives with the foundation's last task.
+The bot needs the Message Content and Server Members privileged intents, and `DATABASE_URL` must be set.
 
 ## Privacy
 

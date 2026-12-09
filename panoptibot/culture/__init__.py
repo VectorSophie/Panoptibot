@@ -1,1 +1,0 @@
-"""Culture-memory analytics helpers."""

@@ -1,6 +1,6 @@
 # Architecture
 
-How Panoptibot is put together: v1 as it stands on this branch, and the 2.0 foundation that replaces it. The
+How Panoptibot is put together: what v1 was, and the 2.0 foundation that replaces it. The
 binding design is [spec 1](superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md); this page is the map.
 
 ## Repository layout
@@ -10,8 +10,7 @@ binding design is [spec 1](superpowers/specs/2026-12-09-panoptibot-2-foundation-
 | `panoptibot/` | The bot: runtime code only. |
 | `scripts/` | Command-line entry points (`panoptibot-doctor` and others in `pyproject.toml`). |
 | `tests/` | Unit tests (`python -m unittest`). |
-| `experiments/` | Research and legacy models, never imported by `panoptibot/` (created in plan task 1). |
-| `deploy/` | Host-side units and scripts. |
+| `experiments/` | Research and legacy models, never imported by `panoptibot/` (the legacy CatBoost ranker is in `experiments/legacy_catboost/`). |
 | `dev/` | Developer checks: `check.sh` (everything), `check-links.py`. |
 | `docs/` | This documentation, the [specs and plans](superpowers/), the [devlog](DEVLOG.md). |
 | `assets/brand/` | The logo. |
@@ -20,14 +19,13 @@ Runtime state stays out of the repository: `.env`, `logs/`, `models/`, database 
 weights and any Discord export. `.gitignore` and the sdist allowlist in `pyproject.toml` enforce this, and
 `dev/check.sh` fails if the package picks any of it up.
 
-## v1 (on this branch until plan task 1)
+## v1 (retired)
 
-Discord events go to handlers in `panoptibot/events/`, which write to Neo4j (`panoptibot/graph/`) and append JSONL
-logs. Admin slash commands query Neo4j and reply privately; `/summary` ranks messages with a CatBoost model trained
-from feedback logs (`panoptibot/ml/`). Copycat (`panoptibot/copycat/`) answered mentions for away members through a
-local LM Studio model. Everything is wired through `ServiceContainer` in `panoptibot/bot/context.py`.
+v1 wrote Discord events to a Neo4j graph and served admin analytics commands, Copycat away-replies and a CatBoost
+`/summary` ranker. Plan task 1 removed all of it from this branch; it remains on `master` and in git history. The
+CatBoost code moved to `experiments/legacy_catboost/` as a reference only.
 
-Its failure mode is the reason for 2.0: the bot needed Neo4j at startup, Neo4j stopped, and the bot stayed down
+It was retired because of its failure mode: the bot needed Neo4j at startup, Neo4j stopped, and the bot stayed down
 from 2026-08-27 with no alert, while log retention deleted the only other record.
 
 ## 2.0 foundation (spec 1)
