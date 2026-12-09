@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Panoptibot: a self-hosted cultural observatory and collective memory for one Discord server. 2.0 is in progress
-on `panoptibot-2/foundation`; this branch still holds v1 code until plan task 1 retires it.
+on `panoptibot-2/foundation`. The v1 code has been retired on this branch (it remains in `master` history), and the 2.0 foundation is being built task by task.
 
 - Map: [docs/architecture.md](docs/architecture.md). State and history: [README](README.md#status),
   [docs/DEVLOG.md](docs/DEVLOG.md). Docs index: [docs/README.md](docs/README.md).
@@ -12,7 +12,7 @@ on `panoptibot-2/foundation`; this branch still holds v1 code until plan task 1 
 
 ```bash
 uv sync
-uv run panoptibot            # the bot (v1 needs Neo4j)
+uv run panoptibot            # the bot
 uv run panoptibot-doctor     # preflight checks
 dev/check.sh                 # tests, compile, entry points, build, doc links: run before every commit
 ```
