@@ -76,12 +76,14 @@ replaces both the bare systemd unit and the old compose file.
 
 | Service | Image | Notes |
 |---|---|---|
-| `postgres` | `postgres:17` (pinned digest) | Volume `pg-data`. Listens on `127.0.0.1` and `${TAILSCALE_IP}` only. |
-| `qdrant` | `qdrant/qdrant` (pinned version) | Volume `qdrant-data`. API key required. Listens on `127.0.0.1` and `${TAILSCALE_IP}` only. |
+| `postgres` | `postgres:17` (pinned) | Volume `pg-data`. Published on `127.0.0.1` only. |
+| `qdrant` | `qdrant/qdrant` (pinned) | Volume `qdrant-data`. API key required. Published on `127.0.0.1` only. |
 | `panoptibot` | built from `Dockerfile` | `restart: unless-stopped`. Starts without waiting on the databases (see §6). |
 
 All services use `restart: unless-stopped`, so they come back after a reboot (Docker is
-enabled at boot). Qdrant is provisioned in spec 1 so the deployment shape is final, but it holds
+enabled at boot). The GPU host reaches Postgres and Qdrant through `tailscale serve --tcp`, which
+forwards tailnet-only TCP to localhost. Nothing binds to a Tailscale IP, so boot order between
+Docker and Tailscale cannot break startup. Qdrant is provisioned in spec 1 so the deployment shape is final, but it holds
 no collections until spec 2.
 
 **Database roles**
@@ -102,11 +104,11 @@ order by `panoptibot-init-db` and tracked in `schema_migrations`. The driver is 
 (async) with a small connection pool.
 
 ```text
-channels        id PK, name, kind, parent_id, in_scope bool, raw jsonb, updated_at
+channels        id PK, name, kind, parent_id, category_id, in_scope bool, updated_at
 members         id PK, display_name, joined_at, left_at, is_bot,
-                opted_out_at timestamptz NULL, raw jsonb, updated_at
-messages        id PK, channel_id FK, author_id, created_at, edited_at, deleted_at,
-                reply_to_id, thread_parent_id, mention_ids bigint[],
+                opted_out_at timestamptz NULL, updated_at
+messages        id PK, channel_id, author_id, created_at, edited_at, deleted_at,
+                reply_to_id, mention_ids bigint[],
                 attachment_meta jsonb, sticker_ids bigint[],
                 content text NULL,
                 content_state  ('pending' | 'stored' | 'withheld' | 'deleted'),
@@ -122,8 +124,13 @@ schema_migrations
 
 **Content columns**
 
-- `content` and `raw` are the only columns that hold message content. `raw` stores the Discord
-  payload as JSONB for future fields such as embeds and stickers without schema changes.
+- `content` and `raw` are the only columns that hold message content. `raw` stores extra
+  Discord fields (embeds, flags, message type) as JSONB, so future features need no schema
+  changes.
+- A table `CHECK` constraint enforces that `content` and `raw` are NULL unless
+  `content_state='stored'`.
+- There are no foreign keys: live events and backfill arrive in any order, and the `v_*` views
+  do the joins. Threads are rows in `channels` with `parent_id` set.
 - Every purge (deletion, opt-out, out of scope) sets **both** to NULL.
 
 **Reaction timestamps**
@@ -160,8 +167,8 @@ One component, `panoptibot/ingest/reconciler.py`, does all of the following:
 - **Verify (weekly):** rescan the full history at low priority. Rows not seen become
   `deleted_at = now()` and `content_state='deleted'`, with content purged. Edits made while the
   bot was down are picked up.
-- **Content fill:** messages still in `content_state='pending'` get their content once the scope
-  gate opens (§7.3).
+- **Content fill:** when the gate opens, or a member opts back in, a verify pass runs
+  immediately. Its upserts fill content for rows in `pending` or `withheld` that are now allowed.
 
 The reconciler respects discord.py's rate-limit handling, records progress after every page so
 it can resume, and logs a summary per run.
@@ -177,7 +184,7 @@ it can resume, and logs a summary per run.
   recovery message, when any of these is true:
   - the bot heartbeat is more than 15 minutes old, or Postgres is unreachable
   - the reconciler heartbeat is more than 2 hours old
-  - more than 20 rows were added to the error log in the last hour
+  - the bot reports more than 20 errors in the last hour (counted in the heartbeat details)
 - This also catches the bot host itself being down. Known limit: if the GPU host is down at the
   same time, no alert fires. A mutual watchdog can be added if that ever matters.
   `# ponytail: single watchdog`.
@@ -196,6 +203,7 @@ opened.**
 
 ```toml
 version = 1
+approved = false                      # both admins agree, then set true (gate step 1)
 guild_id = 0                          # set at deploy: the one server (validated non-zero at startup)
 announce_channel_id = 0               # set at deploy (validated non-zero at startup)
 notice_days = 7
@@ -235,7 +243,8 @@ publish_model_weights = false
 
 ### 7.3 Opening the gate
 
-1. Both admins approve `scope.toml` version N, which is committed to the repo.
+1. Both admins approve `scope.toml` version N and set `approved = true`, which is committed
+   to the repo.
 2. The bot posts the rendered policy to `announce_channel_id` and records `notice_posted_at`.
 3. After `notice_days`, the bot sets `content_enabled_at`, and the reconciler content fill
    starts.
@@ -272,8 +281,7 @@ reads only these SQL views:
 
 - Removed: `NEO4J_*`, `COPYCAT_*`, `LM_STUDIO_*`, `BONDS_*`, `GRAPH_NAME`, `MODEL_PATH`,
   `SUMMARY_LOOKBACK_HOURS`, `TRAINING_LOOKBACK_DAYS`.
-- Added: `DATABASE_URL`, `QDRANT_URL`, `QDRANT_API_KEY`, `TAILSCALE_IP`, `SCOPE_PATH`,
-  `SERVER_TZ=Asia/Seoul`.
+- Added: `DATABASE_URL`, `QDRANT_URL`, `QDRANT_API_KEY`, `SCOPE_PATH`, `SERVER_TZ=Asia/Seoul`.
 - Fixed constants: `ANALYSIS_WINDOW_DAYS=30` and `RECENT_WINDOW_DAYS=7`, used by specs 2 and 3.
 - `LOG_RETENTION_DAYS=30` now applies to error logs only.
 
