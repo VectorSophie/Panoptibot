@@ -86,3 +86,11 @@ Plan task 3. `002_views.sql` adds `v_members`, `v_messages` and `v_reactions`, w
 opted-out members, bots, deleted messages and anything whose content is not stored. `panoptibot_ml` can read only
 those views and `heartbeat`. New `panoptibot-init-db` applies migrations and, when `ML_DB_PASSWORD` is set,
 creates or refreshes that role.
+
+## 2026-12-09, Scope policy and the content gate
+
+Plan task 4. `scope.toml` is the committed template (zeros, `approved = false`); the real scope lives in the
+gitignored `scope.local.toml`. `panoptibot/scope/policy.py` loads and validates it, decides whether a channel is in
+scope and renders the policy notice. `gate.py` is the state machine that keeps message text out of the database until
+the scope is approved and the notice period has passed. `notice_days = 0` is allowed (collection starts right after
+the notice); negative values are rejected. Nothing calls the gate yet.
