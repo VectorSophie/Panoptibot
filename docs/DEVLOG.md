@@ -1,0 +1,62 @@
+# devlog
+
+One file, newest at the bottom. Decisions, things tried and dropped, and what happened. The current design lives
+in the [specs](superpowers/specs/) and the current state in the [README](../README.md#status); this is the history.
+
+## 2026-03, v1: an activity graph
+
+Started as an admin-only analytics bot for one server: Discord events into a Neo4j graph (users, messages,
+channels, sessions; sent, replied, reacted, interacted) plus JSONL logs, with `/health`, `/summary`, `/stats`,
+`/influence`, `/emoji_culture` and `/graph` answering privately in the admin channel. `/summary` ranked messages
+with a CatBoost model trained daily on feedback logs. Plots for activity, emoji use and the interaction graph.
+
+## 2026-05, Copycat and text culture
+
+- Copycat: a member going away could let the bot answer their mentions through a local LM Studio model, with
+  guardrails, an audit log and opt-in message history.
+- Text culture: every message classified into an archetype (art post, discussion, question, reaction...) by
+  rules, caps and punctuation ratios, and phrase extraction into daily logs. Built on it: `/bonds` (pairs and
+  LM-written relationship labels), `/culture lore` (trending phrases against a 30-day baseline), archetype rows in
+  `/influence`.
+- The two deployment documents were merged into `docs/migration-guide.md`.
+
+## 2026-07-18, the feature plan, options A to D
+
+`FEATURE_PLAN.md` listed twenty improvements. Four were built the same day: lookback parameters, `/help` and
+aliases (A), a cached ID-to-name resolver (B), `/profile` (C), embeds (D). The rest (search, alerts, sentiment,
+topic detection, LLM summaries, auto roles, webhooks, a dashboard) was never started. The plan was dropped in
+December in favour of the 2.0 direction; it remains in git history at commit `06b5696`.
+
+## 2026-08-27, down
+
+Neo4j stopped on the bot host. The bot required it at startup, so every start failed with `ServiceUnavailable`
+on the Neo4j connection. Nothing alerted anyone, and members were not using the bot. `LOG_RETENTION_DAYS=30` then
+deleted the JSONL logs, so the event record from before and during the outage is gone. Found on 2026-12-09.
+
+## 2026-12-09, 2.0 direction
+
+Reviewed where v1 overreached. It was an admin dashboard, a chat proxy and a recommender at once, and none of it
+was something members looked at. Decided:
+
+- One server. Retire Copycat, Neo4j, presence tracking and the v1 analysis commands. Keep CatBoost only as a
+  legacy experimental reference.
+- Identity: a cultural observatory and collective memory. Observe, understand, remember. The conversation
+  episode is the unit; chronicle and lore evolution are the flagships; the public face is a weekly digest in the
+  bot's own voice plus commands.
+- Data: full history backfill, kept permanently. 30 days is the analysis window and 7 days the recent window, not
+  retention.
+- Storage: Postgres as the source of truth, Qdrant as a rebuildable vector index. SQLite was rejected as too
+  limiting, pgvector alone as too weak, Cassandra after research as wrong for one server.
+- Privacy before content: a published `scope.toml`, both admins' approval and a notice period before any message
+  text is stored or used for training.
+- Models: fewer and stronger, all treated as candidates to be measured. Heavy work runs on the GPU host.
+- Three specs: foundation, analysis core, public surface. Spec 1 written and planned as eleven tasks.
+
+## 2026-12-09, repository cleanup
+
+Before starting the plan, brought the repository in line with the other renewed projects: a README that says what
+the bot is and what actually runs, a [docs index](README.md), this devlog, [architecture](architecture.md) and
+[privacy](privacy.md) pages, and `dev/check.sh` for every check. Untracked CatBoost training output that had been
+committed, moved the logo to `assets/brand/`, and made the source package an explicit allowlist after finding it
+picked up local agent settings. No behaviour changed. The v1 code, `FEATURE_PLAN.md` and the migration guide are
+left for plan task 1, which retires them.
