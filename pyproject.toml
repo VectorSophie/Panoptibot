@@ -14,6 +14,7 @@ dependencies = [
 panoptibot = "panoptibot.bot.main:run"
 panoptibot-doctor = "scripts.doctor:main"
 panoptibot-init-db = "scripts.init_db:main"
+panoptibot-watchdog = "scripts.watchdog:main"
 
 [build-system]
 requires = ["hatchling>=1.25.0"]
