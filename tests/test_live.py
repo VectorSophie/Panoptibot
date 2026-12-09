@@ -78,6 +78,59 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows, [(1, "deleted")])
         self.assertEqual(channels, [(100,)])
 
+    async def _q(self, url: str, sql: str) -> list:
+        async with await psycopg.AsyncConnection.connect(url) as conn:
+            return await (await conn.execute(sql)).fetchall()
+
+    async def test_delete_respects_channel_scope(self) -> None:
+        in_scope, out_scope = message(1).channel, message(2, channel_id=300).channel
+        with TemporaryDirectory() as logs:
+            async with fresh_database() as url:
+                svc = services(url, Path(logs))
+                await live.on_message_delete(svc, NS(guild_id=1, message_id=2), out_scope)
+                await live.on_message_delete(svc, NS(guild_id=1, message_id=3), in_scope)
+                await live.on_message_delete(svc, NS(guild_id=1, message_id=4), None)
+                await live.on_bulk_delete(svc, NS(guild_id=1, message_ids=[5, 6]), out_scope)
+                await live.on_bulk_delete(svc, NS(guild_id=1, message_ids=[7, 8]), in_scope)
+                await live.on_bulk_delete(svc, NS(guild_id=1, message_ids=[9]), None)
+                await live.on_message_delete(svc, NS(guild_id=2, message_id=10), None)
+                rows = await self._q(url, "SELECT id, content_state FROM messages ORDER BY id")
+        self.assertEqual(rows, [(i, "deleted") for i in (3, 4, 7, 8, 9)])
+
+    async def test_reaction_add_and_remove(self) -> None:
+        channel = message(1).channel
+        member = NS(id=11, display_name="bob", name="bob", bot=False)
+        with TemporaryDirectory() as logs:
+            async with fresh_database() as url:
+                svc = services(url, Path(logs))
+                add = NS(guild_id=1, message_id=1, member=member, emoji="x", user_id=11)
+                await live.on_reaction_add(svc, add, channel)
+                added = await self._q(url, "SELECT reacted_at IS NOT NULL, removed_at IS NOT NULL FROM reactions")
+                await live.on_reaction_remove(svc, add, channel)
+                removed = await self._q(url, "SELECT reacted_at IS NOT NULL, removed_at IS NOT NULL FROM reactions")
+        self.assertEqual(added, [(True, False)])
+        self.assertEqual(removed, [(True, True)])
+
+    async def test_bot_message_has_no_content_and_other_guild_ignored(self) -> None:
+        bot_msg, foreign = message(1), message(2)
+        bot_msg.author = NS(id=99, display_name="bot", name="bot", bot=True)
+        foreign.guild = NS(id=2)
+        with TemporaryDirectory() as logs:
+            async with fresh_database() as url:
+                svc = services(url, Path(logs))
+                await live.on_message(svc, bot_msg)
+                await live.on_message(svc, foreign)
+                rows = await self._q(url, "SELECT id, content IS NULL FROM messages")
+        self.assertEqual(rows, [(1, True)])
+
+    async def test_scope_check_error_is_logged(self) -> None:
+        broken = message(1)
+        broken.channel = NS(id=100)  # no name: channel_facts raises
+        with TemporaryDirectory() as logs:
+            svc = services("postgresql://nobody:x@127.0.0.1:1/none", Path(logs))
+            await live.on_message(svc, broken)
+            self.assertTrue(list((Path(logs) / "errors").glob("*.jsonl")))
+
 
 if __name__ == "__main__":
     unittest.main()
