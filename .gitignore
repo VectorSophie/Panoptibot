@@ -23,3 +23,6 @@ backups/
 bonds/
 copycat/
 .claude/
+
+# deployed privacy scope: real channel IDs, never committed
+scope.local.toml

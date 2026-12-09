@@ -199,7 +199,9 @@ opened.**
 
 ### 7.1 `scope.toml` is both the policy and the config
 
-`scope.toml` is versioned in the repo and read with `tomllib`. `/privacy` renders it for members.
+`scope.toml` in the repo is the template and read with `tomllib`. `/privacy` renders it for members.
+The repo is public, so the deployed scope (real IDs, `approved`) is `scope.local.toml`, gitignored and mounted
+into the container (`SCOPE_FILE`). Amended 2026-12-09.
 
 ```toml
 version = 1
@@ -243,8 +245,8 @@ publish_model_weights = false
 
 ### 7.3 Opening the gate
 
-1. Both admins approve `scope.toml` version N and set `approved = true`, which is committed
-   to the repo.
+1. Both admins approve `scope.toml` version N and set `approved = true` in the deployed
+   `scope.local.toml` (not committed).
 2. The bot posts the rendered policy to `announce_channel_id` and records `notice_posted_at`.
 3. After `notice_days`, the bot sets `content_enabled_at`, and the reconciler content fill
    starts.

@@ -31,7 +31,7 @@
 ## File Structure
 
 ```text
-scope.toml                              policy + enforced config (repo root)
+scope.toml                              policy template, zeros (repo root); the deployed copy is scope.local.toml, gitignored
 docker-compose.yml                      postgres, qdrant, panoptibot
 Dockerfile                              bot image
 panoptibot/
@@ -470,7 +470,7 @@ services:
       SCOPE_PATH: /app/scope.toml
     volumes:
       - panoptibot-data:/data
-      - ./scope.toml:/app/scope.toml:ro
+      - ${SCOPE_FILE:-./scope.toml}:/app/scope.toml:ro
 
 volumes:
   pg-data:
@@ -3808,7 +3808,9 @@ sudo chown -R "$USER": /opt/panoptibot
 ```bash
 cd /opt/panoptibot
 cp .env.example .env            # fill DISCORD_TOKEN, ADMIN_CHANNEL_ID, GUILD_ID, passwords (openssl rand -hex 24)
-$EDITOR scope.toml              # guild_id, announce_channel_id, channels.include; leave approved = false
+cp scope.toml scope.local.toml  # the real scope: gitignored, never committed (the repo is public)
+$EDITOR scope.local.toml        # guild_id, announce_channel_id, channels.include; leave approved = false
+echo SCOPE_FILE=./scope.local.toml >> .env
 ```
 
 In the Discord Developer Portal, enable the MESSAGE CONTENT and SERVER MEMBERS intents. PRESENCE is no longer needed and can be turned off.
@@ -3875,7 +3877,7 @@ sudo loginctl enable-linger "$USER"
 
 ## 8. Opening the content gate
 
-1. Both admins agree on `scope.toml`, set `approved = true`, commit, then run `docker compose restart panoptibot`.
+1. Both admins agree on `scope.local.toml`, set `approved = true` (not committed: the repo is public), then run `docker compose restart panoptibot`.
 2. Within 30 minutes the policy is posted to `announce_channel_id`, and `/health` shows `gate: wait_notice`.
 3. After `notice_days`, the bot opens the gate on its own (`gate: open`) and runs a verify pass that fills in message content.
 4. To change scope later, edit the file, bump `version`, and repeat. Removing a channel purges its data right away.
