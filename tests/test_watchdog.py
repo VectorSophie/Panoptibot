@@ -1,7 +1,11 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest import mock
+import tempfile
 import unittest
 
 from panoptibot.ops.watchdog import evaluate, format_alert, transitions
+from scripts import watchdog as script
 
 NOW = datetime(2026, 12, 9, 12, tzinfo=UTC)
 
@@ -50,8 +54,45 @@ class TransitionsTest(unittest.TestCase):
     def test_format_alert(self) -> None:
         down = evaluate(NOW, beats(timedelta(hours=1), timedelta(minutes=1)))
         text = format_alert(*transitions(down, set())[:2])
+        self.assertIn("Problem:", text)
         self.assertIn("bot", text)
+        self.assertTrue(text.isascii())
+        self.assertNotIn("*", text)
+        up = evaluate(NOW, beats(timedelta(minutes=1), timedelta(minutes=1)))
+        self.assertTrue(format_alert(*transitions(up, {"bot"})[:2]).startswith("Recovered:"))
         self.assertIsNone(format_alert([], []))
+
+
+class StateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "state.json"
+
+    def test_corrupt_file_loads_as_empty(self) -> None:
+        self.path.write_text("{not json")
+        self.assertEqual(script.load_state(self.path), set())
+
+    def test_missing_file_loads_as_empty(self) -> None:
+        self.assertEqual(script.load_state(self.path), set())
+
+    def test_round_trip_leaves_no_temp_files(self) -> None:
+        script.save_state(self.path, {"bot", "database"})
+        self.assertEqual(script.load_state(self.path), {"bot", "database"})
+        self.assertEqual([p.name for p in self.path.parent.iterdir()], ["state.json"])
+
+    def test_failed_webhook_leaves_state_unchanged(self) -> None:
+        script.save_state(self.path, {"bot"})
+        env = {"WATCHDOG_STATE_PATH": str(self.path), "WATCHDOG_DATABASE_URL": "x",
+               "WATCHDOG_WEBHOOK_URL": "x", "WATCHDOG_ENV_FILE": "/nonexistent"}
+        with (
+            mock.patch.dict("os.environ", env),
+            mock.patch.object(script, "_read", mock.AsyncMock(return_value=None)),
+            mock.patch.object(script, "post_webhook", side_effect=OSError("down")),
+            self.assertRaises(OSError),
+        ):
+            script.main()
+        self.assertEqual(script.load_state(self.path), {"bot"})
 
 
 if __name__ == "__main__":
