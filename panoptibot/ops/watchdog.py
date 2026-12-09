@@ -53,8 +53,8 @@ def transitions(
 def format_alert(new: list[Check], recovered: list[Check]) -> str | None:
     if not new and not recovered:
         return None
-    lines = [f"🔴 **Panoptibot problem:** {c.detail}" for c in new]
-    lines += [f"🟢 **Recovered:** {c.detail}" for c in recovered]
+    lines = [f"Problem: {c.detail}" for c in new]
+    lines += [f"Recovered: {c.detail}" for c in recovered]
     return "\n".join(lines)
 
 
