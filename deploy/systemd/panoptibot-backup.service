@@ -1,0 +1,6 @@
+[Unit]
+Description=Panoptibot nightly Postgres backup
+
+[Service]
+Type=oneshot
+ExecStart=/opt/panoptibot/deploy/backup.sh

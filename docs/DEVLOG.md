@@ -109,3 +109,12 @@ Postgres latency, Qdrant, the bot and reconciler heartbeats, the gate state, err
 message counts with backfill progress. `/privacy show` prints the policy and the caller's status, `/privacy optout`
 asks for confirmation and then purges the text of the caller's messages, and `/privacy optin` resumes collection and
 triggers a refill pass. Replies to `/health` and `/privacy` are ephemeral. `/help` lists only these.
+
+## 2026-12-09, Watchdog and nightly backups
+
+Plan task 10. `panoptibot-watchdog` reads the heartbeat table from the GPU host and posts to the admin channel through a
+webhook when the bot is silent for 15 minutes, the reconciler for 2 hours, more than 20 errors were logged in the last
+hour, or Postgres is unreachable. It alerts once per problem and once on recovery, keeping its state in a small JSON
+file. `deploy/backup.sh` writes a nightly `pg_dump`, keeps 14 and mirrors them to the GPU host with rsync. Systemd user
+units and timers are in `deploy/systemd/`. The webhook URL, database URL and remote path come from environment files
+that are not committed. Nothing is installed or deployed yet.
