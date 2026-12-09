@@ -19,7 +19,7 @@ runs, none of it applies to real data.
 **Collected**, only in the channels listed in `scope.toml`: messages, edits, deletions, reactions, replies,
 mentions, attachment metadata (files are not downloaded), and channel and member metadata.
 
-**Never collected:** DMs, voice, presence, channels outside the list, bot messages, and the content of anyone
+**Never collected:** DMs, voice, presence, channels outside the list, the text of bot messages, and the text of anyone
 who opted out.
 
 **No text until the gate opens.** Until both admins approve `scope.toml` and the bot has posted it and waited
@@ -30,8 +30,9 @@ cleared for it.
 No external APIs. Models are downloaded, never uploaded, and trained weights are never published.
 
 **Opting out** with `/privacy optout` removes the text of all your messages, removes them from search, and leaves
-you out of every per-person output (awards, digest, profiles, the social graph). What stays is unattributed
-counts. `/privacy optin` turns collection back on. A model that was already trained on your messages is not
+you out of every per-person output (awards, digest, profiles, the social graph). Message metadata (who, where, when) stays in the database but is excluded from
+every analysis view. Mentions of you in other people's messages remain, because those messages are theirs.
+`/privacy optin` turns collection back on. A model that was already trained on your messages is not
 untrained; it is replaced at the next retrain.
 
 **Deleted messages** are removed within one weekly verify cycle, or immediately if the bot sees the delete.

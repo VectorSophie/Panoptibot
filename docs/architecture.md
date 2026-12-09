@@ -55,7 +55,7 @@ flowchart TB
 - **The privacy gate** (`scope.toml`, `panoptibot/scope/`) is both the published policy and the enforced config.
   See [privacy](privacy.md).
 - **One enforcement point.** Everything downstream reads only the `v_messages`, `v_reactions` and `v_members`
-  views. The `panoptibot_ml` role can read nothing else.
+  views. The `panoptibot_ml` role can read nothing else except the `heartbeat` table.
 - **It never goes down silently.** The bot starts without its databases and retries. It writes a heartbeat every
   60 s; the reconciler beats per page. A watchdog on the GPU host posts to the admin channel when a heartbeat is
   stale, errors spike, or the database is unreachable. Postgres is dumped nightly and copied to the GPU host.

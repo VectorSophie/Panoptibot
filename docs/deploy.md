@@ -12,15 +12,23 @@ Where things live: on the bot host the checkout is `/opt/panoptibot` (the backup
 
 ## 1. Retire the v1 deployment (bot host)
 
+If this host also runs a dev stack (a compose project named after the dev checkout directory, `panoptibot` by
+default), stop it first with `docker compose down` in the dev checkout. Its volumes are kept unless you remove them
+on purpose. Production gets its own volumes through `COMPOSE_PROJECT_NAME=panoptibot-prod` (section 2), and it needs
+port 5432 free on 127.0.0.1. Never run the test suite against the production database: it creates and drops
+databases and roles on whatever server `TEST_DATABASE_URL` points at.
+
+First check that the v1 checkout exists with `ls -d /opt/panoptibot`. If it does not, skip the move below and the
+unit-file copy.
+
 ```bash
 sudo systemctl disable --now panoptibot.service || true
-[ -d /opt/panoptibot ] || { echo "no /opt/panoptibot, nothing to retire"; exit 1; }
 sudo mkdir -p /opt/panoptibot/v1-units
-sudo cp -a /etc/systemd/system/panoptibot.service /etc/systemd/system/panoptibot-cleanup.* /opt/panoptibot/v1-units/ || true
+sudo cp -a /etc/systemd/system/panoptibot.service /etc/systemd/system/panoptibot-cleanup.* /opt/panoptibot/v1-units/
 sudo rm -f /etc/systemd/system/panoptibot.service /etc/systemd/system/panoptibot-cleanup.*
 sudo systemctl daemon-reload
 sudo systemctl disable --now neo4j || true        # v1 graph DB; data left in /var/lib/neo4j
-[ -d /opt/panoptibot ] && sudo mv /opt/panoptibot /opt/panoptibot-v1   # keep until spec 1 is verified
+sudo mv /opt/panoptibot /opt/panoptibot-v1   # keep until spec 1 is verified
 sudo git clone -b panoptibot-2/foundation <path-to-your-checkout> /opt/panoptibot
 sudo chown -R <user>: /opt/panoptibot
 ```
@@ -29,11 +37,15 @@ sudo chown -R <user>: /opt/panoptibot
 
 ```bash
 cd /opt/panoptibot
-cp .env.example .env            # fill DISCORD_TOKEN, ADMIN_CHANNEL_ID, GUILD_ID, passwords (openssl rand -hex 24)
+cp .env.example .env            # fill DISCORD_TOKEN, ADMIN_CHANNEL_ID, passwords (openssl rand -hex 24)
+echo COMPOSE_PROJECT_NAME=panoptibot-prod >> .env
 [ -f scope.local.toml ] || cp scope.toml scope.local.toml   # only if you have none yet
 $EDITOR scope.local.toml        # guild_id, announce_channel_id, channels.include, notice_days
 echo SCOPE_FILE=./scope.local.toml >> .env
 ```
+
+The guild the commands are registered in comes from `guild_id` in the scope. `COMPOSE_PROJECT_NAME` keeps this
+stack's volumes apart from any dev stack on the host.
 
 `scope.local.toml` is the real scope. It is gitignored and never committed (the repository is public). The
 admins agree on its contents (channels, `notice_days`, `announce_channel_id`) and only then set `approved = true`
@@ -50,7 +62,7 @@ Discord, before the first start:
 ## 3. Start storage, migrate, check, start the bot
 
 ```bash
-docker compose up -d postgres qdrant
+docker compose up -d --wait postgres qdrant
 docker compose run --rm panoptibot uv run --frozen panoptibot-init-db    # expect ml_role=ok
 docker compose run --rm panoptibot uv run --frozen panoptibot-doctor     # all ok
 docker compose up -d --build panoptibot
@@ -62,7 +74,8 @@ root-run image must be re-owned once (`chown -R 10001:10001` on the volume mount
 `logs_dir: FAILED`.
 
 In Discord, run `/health` in the admin channel. Expect `postgres: ok` and `qdrant: ok`, a gate state that matches
-the scope (`wait_approval` if not approved), and channels starting to backfill, each shown as backfilling or done.
+the scope (`wait_approval` if not approved), and channels starting to backfill. The line `backfill: X/Y channels done` is the summary; the per-channel list below
+it is cut off at about 1900 characters on a large scope.
 Until the gate opens, content stays pending and only metadata is stored.
 
 ## 4. Expose Postgres and Qdrant to the tailnet only
@@ -109,7 +122,7 @@ User timers only run while nobody is logged in if lingering is enabled, hence `l
 ## 6. Backups (bot host)
 
 The user that runs the backup timer needs docker access (membership of the `docker` group), because the script
-runs `docker compose`. `BACKUP_REMOTE` in `.env` must be `host:path`, with an absolute or home-relative path and no `~`
+runs `docker compose`. `BACKUP_REMOTE` in `.env` (uncomment it from the example) must be `host:path`, with an absolute or home-relative path and no `~`
 (for example `<gpu-host>:panoptibot-backups/`).
 
 ```bash
@@ -119,6 +132,18 @@ mkdir -p ~/.config/systemd/user
 cp /opt/panoptibot/deploy/systemd/panoptibot-backup.* ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now panoptibot-backup.timer
 sudo loginctl enable-linger <user>
+```
+
+## Restore
+
+Restoring replaces the database contents. With the bot stopped, load the dump into the database, then recreate the
+ML role, because roles live in the cluster and are not in the dump:
+
+```bash
+docker compose stop panoptibot
+docker compose exec -T postgres pg_restore --clean --if-exists -U panoptibot_app -d panoptibot < <dump-file>
+docker compose run --rm panoptibot uv run --frozen panoptibot-init-db
+docker compose start panoptibot
 ```
 
 ## 7. Hand-check before the drill
@@ -143,6 +168,10 @@ manual `backup.sh` run ended with `backup ok`.
    primary key, so this is only a sanity check. The better check is that the per-channel counts from step 3 are
    unchanged, apart from the 3 new messages.
 
+Optional restore check: restore the latest dump into a scratch database (`createdb panoptibot_scratch`, then
+`pg_restore -d panoptibot_scratch <dump-file>`) and compare `select count(*) from messages` with production. Drop
+the scratch database afterwards.
+
 The other alerts are not triggered by this drill:
 
 - Reconciler stale over 2 hours: stopping the bot for that long raises the `bot` alert first. To check the
@@ -158,13 +187,13 @@ The other alerts are not triggered by this drill:
 1. Both admins agree on `scope.local.toml` and set `approved = true` (not committed), then run
    `docker compose restart panoptibot`.
 2. Within 30 minutes the policy is posted to `announce_channel_id` and `/health` shows `gate: wait_notice`.
-3. After `notice_days` days (with 0 the gate can open on the next tick), the bot opens the gate on its own
+3. After `notice_days` days (with 0 the gate opens in the same pass that posts the notice), the bot opens the gate on its own
    (`gate: open`) and runs a verify pass that fills in message content.
 4. To change scope later, edit the file, bump `version`, and repeat. Removing a channel purges its data right away.
 
 ## Spec 1 is done when
 
-- The full history is backfilled for all in-scope channels (`/health` shows done everywhere).
+- The full history is backfilled for all in-scope channels (the `/health` line `backfill: X/Y channels done` reads Y/Y).
 - The failure drill passed.
 - The gate is open under the approved `scope.local.toml`.
 - 7 days of live running pass with no unexplained watchdog alerts.
