@@ -124,7 +124,7 @@ that are not committed. Nothing is installed or deployed yet.
 Plan tasks 5 to 7 and 11. Built: the ingest store
 (messages, reactions, members, channels, cursors), the reconciler (resumable backfill, catch-up, verify, content fill),
 the live Discord handlers, a doctor that checks the logs directory, the scope file and the database, the Docker image
-and the deployment runbook in `docs/deploy.md`. All 97 tests pass against a real Postgres. Nothing is deployed and the
+and the deployment runbook in `docs/deploy.md`. All 99 tests pass against a real Postgres. Nothing is deployed and the
 failure drill has not been run; the runbook describes both.
 
 What changed from the spec and plan during review:
@@ -153,8 +153,11 @@ Behaviour changes after the whole-branch review:
 - `approved = "false"` (a string) used to open the gate. Scope flags must now be real booleans or the scope is
   rejected.
 - A channel the bot cannot list archived threads for no longer stops ingestion of all channels.
-- Deleting a channel or thread now marks its messages deleted and purges their content. It is an explicit Discord
-  event, so it is not an inference from absence.
+- Deleting a channel or thread now marks its messages deleted, including those of its archived child threads (which
+  get no event of their own), and purges their content. It is an explicit Discord event, so it is not an inference
+  from absence.
+- `/health` counts every in-scope channel in `backfill: X/Y`, including one whose fetch always fails and so has no
+  cursor.
 - The test suite uses a per-run ML role and no longer touches `panoptibot_ml`.
 - Log writes that fail (disk full) go to stderr instead of killing a background loop.
 - `/health` has a `backfill: X/Y channels done` summary line.

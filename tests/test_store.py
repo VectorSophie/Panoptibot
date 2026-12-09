@@ -221,6 +221,23 @@ class StoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(r[2], r[3]) for r in rows[:2]], [(None, None)] * 2)
         self.assertIsNotNone(rows[2][2])
 
+    async def test_mark_channel_deleted_covers_child_threads(self) -> None:
+        thread = ChannelFacts(id=150, name="t", kind="Thread", parent_id=100, category_id=1)
+        other = ChannelFacts(id=101, name="other", kind="TextChannel", parent_id=None, category_id=1)
+        await store.upsert_channel(self.conn, thread, in_scope=True)
+        await store.upsert_channel(self.conn, other, in_scope=True)
+        await store.upsert_message(self.conn, make_message(1), gate_open=True, source="live")
+        await store.upsert_message(self.conn, make_message(2, channel_id=150), gate_open=True, source="live")
+        await store.upsert_message(self.conn, make_message(3, channel_id=101), gate_open=True, source="live")
+        self.assertEqual(await store.mark_channel_deleted(self.conn, 100, at=NOW), 2)
+        rows = await (
+            await self.conn.execute("SELECT id, content_state, content FROM messages ORDER BY id")
+        ).fetchall()
+        self.assertEqual([r[1] for r in rows], ["deleted", "deleted", "stored"])
+        self.assertEqual([r[2] for r in rows[:2]], [None, None])
+        scopes = await (await self.conn.execute("SELECT id, in_scope FROM channels ORDER BY id")).fetchall()
+        self.assertEqual(scopes, [(100, False), (101, True), (150, False)])
+
     async def test_member_left_is_not_cleared_by_later_upserts(self) -> None:
         await store.upsert_member(self.conn, make_author())
         await store.set_member_left(self.conn, 10, NOW)
