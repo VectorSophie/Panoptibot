@@ -128,9 +128,22 @@ async def mark_unseen_deleted(
 
 
 async def mark_channel_deleted(conn: psycopg.AsyncConnection, channel_id: int, *, at: datetime) -> int:
-    """Discord told us the channel or thread was deleted (an explicit event, not an absence), so
-    every message in it is deleted and its content is purged."""
-    return await mark_unseen_deleted(conn, channel_id, [], before_id=2**63 - 1, at=at)
+    """Discord told us the channel was deleted (an explicit event, not an absence), so every message
+    in it and in its child threads is deleted and its content purged. Archived threads get no event
+    of their own, hence the parent_id sweep. The channels are also marked out of scope."""
+    ids = [
+        row[0]
+        for row in await (
+            await conn.execute("SELECT id FROM channels WHERE id = %s OR parent_id = %s", (channel_id, channel_id))
+        ).fetchall()
+    ] + [channel_id]
+    await conn.execute("UPDATE channels SET in_scope = false WHERE id = ANY(%s::bigint[])", (ids,))
+    cur = await conn.execute(
+        f"UPDATE messages SET deleted_at = %s, content_state = 'deleted', {PURGE}"
+        " WHERE channel_id = ANY(%s::bigint[]) AND deleted_at IS NULL",
+        (at, ids),
+    )
+    return cur.rowcount
 
 
 async def add_reaction(

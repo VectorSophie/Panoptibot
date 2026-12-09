@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import discord
+import psycopg
 from discord import app_commands
 
 from panoptibot.bot.context import ServiceContainer
@@ -48,6 +49,19 @@ def format_health(
     return "\n".join(lines)
 
 
+async def load_channel_progress(conn: psycopg.AsyncConnection) -> list[tuple[str, bool, int]]:
+    """Every in-scope channel, including one that never got a cursor because its fetch keeps failing."""
+    rows = await (
+        await conn.execute(
+            "SELECT c.name, COALESCE(ic.backfill_complete, false),"
+            " (SELECT count(*) FROM messages m WHERE m.channel_id = c.id)"
+            " FROM channels c LEFT JOIN ingest_cursors ic ON ic.channel_id = c.id"
+            " WHERE c.in_scope ORDER BY c.name"
+        )
+    ).fetchall()
+    return [(name, done, int(count)) for name, done, count in rows]
+
+
 def _qdrant_ok(url: str, api_key: str) -> bool:
     request = urllib.request.Request(f"{url}/readyz", headers={"api-key": api_key})
     try:
@@ -75,16 +89,7 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
             try:
                 async with services.db.connection() as conn:
                     beats = await read_beats(conn)
-                    channels = [
-                        (name, done, int(count))
-                        for name, done, count in await (
-                            await conn.execute(
-                                "SELECT c.name, ic.backfill_complete,"
-                                " (SELECT count(*) FROM messages m WHERE m.channel_id = c.id)"
-                                " FROM ingest_cursors ic JOIN channels c ON c.id = ic.channel_id ORDER BY c.name"
-                            )
-                        ).fetchall()
-                    ]
+                    channels = await load_channel_progress(conn)
                     row = await load_gate(conn, services.scope.version)
                     gate = next_gate_action(
                         now=now, approved=services.scope.approved, notice_days=services.scope.notice_days,
