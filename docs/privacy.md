@@ -23,7 +23,7 @@ mentions, attachment metadata (files are not downloaded), and channel and member
 who opted out.
 
 **No text until the gate opens.** Until both admins approve `scope.toml` and the bot has posted it and waited
-the notice period (7 days), only metadata is stored. The database refuses message text for any message not
+the notice period (set in the scope as `notice_days`; `/privacy show` prints the live policy), only metadata is stored. The database refuses message text for any message not
 cleared for it.
 
 **Where it goes.** The bot host and the admins' GPU machine, over a private Tailscale network.

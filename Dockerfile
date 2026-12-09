@@ -11,6 +11,11 @@ COPY pyproject.toml uv.lock README.md scope.toml ./
 COPY panoptibot ./panoptibot
 COPY scripts ./scripts
 
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev && rm -rf "$UV_CACHE_DIR" \
+    && useradd --uid 10001 --create-home app \
+    && mkdir -p /data \
+    && chown -R app:app /data /app
+
+USER app
 
 CMD ["uv", "run", "--frozen", "panoptibot"]

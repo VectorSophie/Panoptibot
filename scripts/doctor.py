@@ -5,7 +5,11 @@ from panoptibot.bot.doctor import check_database, check_scope, check_writable_di
 
 
 def main() -> None:
-    settings = load_settings(require_discord=False)
+    try:
+        settings = load_settings(require_discord=False)
+    except Exception as exc:
+        print(f"settings: FAILED {exc}")
+        raise SystemExit(1)
     results = [
         check_writable_directory("logs_dir", settings.logs_dir),
         check_scope(settings.scope_path),

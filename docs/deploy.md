@@ -14,10 +14,13 @@ Where things live: on the bot host the checkout is `/opt/panoptibot` (the backup
 
 ```bash
 sudo systemctl disable --now panoptibot.service || true
+[ -d /opt/panoptibot ] || { echo "no /opt/panoptibot, nothing to retire"; exit 1; }
+sudo mkdir -p /opt/panoptibot/v1-units
+sudo cp -a /etc/systemd/system/panoptibot.service /etc/systemd/system/panoptibot-cleanup.* /opt/panoptibot/v1-units/ || true
 sudo rm -f /etc/systemd/system/panoptibot.service /etc/systemd/system/panoptibot-cleanup.*
 sudo systemctl daemon-reload
 sudo systemctl disable --now neo4j || true        # v1 graph DB; data left in /var/lib/neo4j
-sudo mv /opt/panoptibot /opt/panoptibot-v1        # keep until spec 1 is verified
+[ -d /opt/panoptibot ] && sudo mv /opt/panoptibot /opt/panoptibot-v1   # keep until spec 1 is verified
 sudo git clone -b panoptibot-2/foundation <path-to-your-checkout> /opt/panoptibot
 sudo chown -R <user>: /opt/panoptibot
 ```
@@ -33,9 +36,9 @@ echo SCOPE_FILE=./scope.local.toml >> .env
 ```
 
 `scope.local.toml` is the real scope. It is gitignored and never committed (the repository is public). The
-deployed one was prepared and approved by both admins on 2026-12-09 with `notice_days = 0` and
-`announce_channel_id` set to the admin channel; if you already have it, copy it into place and do not overwrite it.
-For a fresh scope, leave `approved = false` until the admins agree (section 9).
+admins agree on its contents (channels, `notice_days`, `announce_channel_id`) and only then set `approved = true`
+(section 9). If a `scope.local.toml` already exists on the host, keep it and do not overwrite it. For a fresh
+scope, leave `approved = false` until the admins agree.
 
 Discord, before the first start:
 
@@ -53,6 +56,10 @@ docker compose run --rm panoptibot uv run --frozen panoptibot-doctor     # all o
 docker compose up -d --build panoptibot
 docker compose logs -f panoptibot
 ```
+
+The image runs as uid 10001. A fresh `panoptibot-data` volume is writable by it; a volume created by an earlier
+root-run image must be re-owned once (`chown -R 10001:10001` on the volume mount) or the doctor reports
+`logs_dir: FAILED`.
 
 In Discord, run `/health` in the admin channel. Expect `postgres: ok` and `qdrant: ok`, a gate state that matches
 the scope (`wait_approval` if not approved), and channels starting to backfill, each shown as backfilling or done.
@@ -101,7 +108,8 @@ User timers only run while nobody is logged in if lingering is enabled, hence `l
 
 ## 6. Backups (bot host)
 
-`BACKUP_REMOTE` in `.env` must be `host:path`, with an absolute or home-relative path and no `~`
+The user that runs the backup timer needs docker access (membership of the `docker` group), because the script
+runs `docker compose`. `BACKUP_REMOTE` in `.env` must be `host:path`, with an absolute or home-relative path and no `~`
 (for example `<gpu-host>:panoptibot-backups/`).
 
 ```bash
@@ -122,18 +130,35 @@ manual `backup.sh` run ended with `backup ok`.
 
 1. Run `docker compose stop postgres`. The bot stays connected and `/health` shows `postgres: DOWN`.
 2. Within about 20 minutes, the webhook posts an alert for `database`, or for `bot` (stale).
-3. Post 3 test messages in an in-scope channel.
-4. Run `docker compose start postgres`. Within a few minutes the 3 messages appear
-   (`select count(*) from messages where created_at > now() - interval '30 minutes'`), and the webhook posts a
+3. Record per-channel counts for later, and post 3 test messages in an in-scope channel:
+   `select channel_id, count(*) from messages group by channel_id order by channel_id` (run it before stopping
+   Postgres, and again at the end).
+4. Run `docker compose start postgres`. When the heartbeat loop sees the database again (at most one heartbeat,
+   60 seconds), it wakes the reconciler, which repairs the gap right away, so the 3 messages should appear soon
+   after that (`select count(*) from messages where created_at > now() - interval '30 minutes'`). If the wake is
+   missed, the next reconcile pass runs within 30 minutes (`RECONCILE_SECONDS`). The webhook then posts a
    recovery message.
-5. Run `docker compose restart panoptibot`. `/health` is healthy again with no duplicate rows.
+5. Run `docker compose restart panoptibot`. `/health` is healthy again. Check for duplicates with
+   `select id, count(*) from messages group by id having count(*) > 1;`, which must return no rows. `id` is the
+   primary key, so this is only a sanity check. The better check is that the per-channel counts from step 3 are
+   unchanged, apart from the 3 new messages.
+
+The other alerts are not triggered by this drill:
+
+- Reconciler stale over 2 hours: stopping the bot for that long raises the `bot` alert first. To check the
+  reconciler on its own, read the beat ages in `/health` or `select service, beat_at from heartbeat`; the
+  reconciler beat should be recent (within 30 minutes plus the length of a pass). The 2 hour threshold itself is
+  covered by the watchdog unit tests.
+- More than 20 errors in an hour: the bot reports `errors_1h` in its heartbeat (visible in `/health` and in
+  `select details from heartbeat where service = 'bot'`). It is not practical to provoke on purpose, so the
+  threshold is covered by the watchdog unit tests (`tests/test_watchdog.py`).
 
 ## 9. Opening the content gate
 
 1. Both admins agree on `scope.local.toml` and set `approved = true` (not committed), then run
    `docker compose restart panoptibot`.
 2. Within 30 minutes the policy is posted to `announce_channel_id` and `/health` shows `gate: wait_notice`.
-3. After `notice_days` (0 in the deployed scope, so on the next tick), the bot opens the gate on its own
+3. After `notice_days` days (with 0 the gate can open on the next tick), the bot opens the gate on its own
    (`gate: open`) and runs a verify pass that fills in message content.
 4. To change scope later, edit the file, bump `version`, and repeat. Removing a channel purges its data right away.
 
