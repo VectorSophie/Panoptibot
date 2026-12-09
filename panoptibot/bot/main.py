@@ -10,7 +10,7 @@ from panoptibot.bot.config import load_settings
 from panoptibot.bot.context import ServiceContainer
 from panoptibot.bot.logger import JsonlLogger
 from panoptibot.bot.rate_limit import SlidingWindowRateLimiter
-from panoptibot.commands import help as help_command
+from panoptibot.commands import health as health_command, help as help_command, privacy as privacy_command
 from panoptibot.db.database import Database
 from panoptibot.bot.runtime import Runtime
 from panoptibot.ingest import live
@@ -39,6 +39,8 @@ class PanoptibotClient(discord.Client):
         self._tasks: list[asyncio.Task[None]] = []
 
     async def setup_hook(self) -> None:
+        health_command.register(self.tree, self.services)
+        privacy_command.register(self.tree, self.services)
         help_command.register(self.tree, self.services)
         await self._sync_commands()
         self._tasks = self.runtime.start()

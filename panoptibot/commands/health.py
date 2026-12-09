@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import asyncio
+import urllib.request
+from datetime import UTC, datetime
+from typing import Any
+
+import discord
+from discord import app_commands
+
+from panoptibot.bot.context import ServiceContainer
+from panoptibot.bot.security import enforce_command_access
+from panoptibot.ops.heartbeat import read_beats
+from panoptibot.scope.gate import load_gate, next_gate_action
+
+
+def _age(now: datetime, then: datetime) -> str:
+    seconds = int((now - then).total_seconds())
+    if seconds < 120:
+        return f"{seconds}s ago"
+    if seconds < 7200:
+        return f"{seconds // 60}m ago"
+    return f"{seconds // 3600}h ago"
+
+
+def format_health(
+    *,
+    now: datetime,
+    db_ms: float | None,
+    qdrant_ok: bool,
+    beats: dict[str, tuple[datetime, dict[str, Any]]],
+    channels: list[tuple[str, bool, int]],
+    gate: str,
+    errors_1h: int,
+) -> str:
+    lines = [
+        f"postgres: ok ({db_ms:.1f} ms)" if db_ms is not None else "postgres: DOWN",
+        f"qdrant: {'ok' if qdrant_ok else 'DOWN'}",
+    ]
+    for service in ("bot", "reconciler"):
+        lines.append(f"{service} heartbeat: {_age(now, beats[service][0]) if service in beats else 'never'}")
+    lines.append(f"gate: {gate}")
+    lines.append(f"errors (1h): {errors_1h}")
+    for name, done, count in channels:
+        lines.append(f"#{name}: {count} messages, {'backfill done' if done else 'backfilling'}")
+    return "\n".join(lines)
+
+
+def _qdrant_ok(url: str, api_key: str) -> bool:
+    request = urllib.request.Request(f"{url}/readyz", headers={"api-key": api_key})
+    try:
+        with urllib.request.urlopen(request, timeout=3) as response:
+            return response.status == 200
+    except OSError:
+        return False
+
+
+def register(tree: app_commands.CommandTree[discord.Client], services: ServiceContainer) -> None:
+    @tree.command(name="health", description="Panoptibot ingestion and storage health (admins).")
+    async def health(interaction: discord.Interaction) -> None:
+        if not await enforce_command_access(interaction, services.settings, services.rate_limiter):
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        now = datetime.now(UTC)
+        db_ms = await services.db.ping()
+        qdrant_ok = await asyncio.to_thread(
+            _qdrant_ok, services.settings.qdrant_url, services.settings.qdrant_api_key
+        )
+        beats: dict[str, Any] = {}
+        channels: list[tuple[str, bool, int]] = []
+        gate = "unknown"
+        if db_ms is not None:
+            async with services.db.connection() as conn:
+                beats = await read_beats(conn)
+                channels = [
+                    (name, done, int(count))
+                    for name, done, count in await (
+                        await conn.execute(
+                            "SELECT c.name, ic.backfill_complete,"
+                            " (SELECT count(*) FROM messages m WHERE m.channel_id = c.id)"
+                            " FROM ingest_cursors ic JOIN channels c ON c.id = ic.channel_id ORDER BY c.name"
+                        )
+                    ).fetchall()
+                ]
+                row = await load_gate(conn, services.scope.version)
+                gate = next_gate_action(
+                    now=now, approved=services.scope.approved, notice_days=services.scope.notice_days,
+                    notice_posted_at=row.notice_posted_at, content_enabled_at=row.content_enabled_at,
+                ).value
+        text = format_health(
+            now=now, db_ms=db_ms, qdrant_ok=qdrant_ok, beats=beats, channels=channels,
+            gate=gate, errors_1h=services.logger.errors_last_hour(),
+        )
+        await interaction.followup.send(f"```\n{text[:1900]}\n```", ephemeral=True)

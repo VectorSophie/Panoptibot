@@ -101,3 +101,11 @@ Plan task 8. The bot now runs in the background: a heartbeat row every 60 s (lat
 hour), a gate and reconcile loop every 30 min and a daily log cleanup. The gate step and the reconcile step fail
 independently, so a notice that cannot be posted does not stop history ingestion. Failed channels are logged as one
 error event per run. Posting the notice wakes the loop at once, so `notice_days = 0` opens the gate on the next tick.
+
+## 2026-12-09, /health, /privacy and /help
+
+Plan task 9. The v1 commands are gone and three 2.0 commands replace them. `/health` (admins, admin channel) shows
+Postgres latency, Qdrant, the bot and reconciler heartbeats, the gate state, errors in the last hour and per-channel
+message counts with backfill progress. `/privacy show` prints the policy and the caller's status, `/privacy optout`
+asks for confirmation and then purges the text of the caller's messages, and `/privacy optin` resumes collection and
+triggers a refill pass. Replies to `/health` and `/privacy` are ephemeral. `/help` lists only these.
