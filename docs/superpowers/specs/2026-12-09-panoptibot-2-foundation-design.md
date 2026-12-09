@@ -1,4 +1,4 @@
-# Panoptibot 2.0 — Spec 1: Foundation
+# Panoptibot 2.0, spec 1: Foundation
 
 Date: 2026-12-09 · Status: draft for review · Owner: server admins
 

@@ -22,6 +22,8 @@
 - `LOG_RETENTION_DAYS=30` applies only to `logs/errors`.
 - `scope.toml` invariants: `external_apis = false` and `publish_model_weights = false`. Loading fails otherwise.
 - Tests use stdlib `unittest`. Run them with `uv run python -m unittest discover -s tests`. Database tests are skipped unless `TEST_DATABASE_URL` is set.
+- `dev/check.sh` (tests, compile, entry points, package build, doc links) passes before every commit.
+- Docs follow the existing structure (`docs/README.md` index, `docs/DEVLOG.md`, `docs/architecture.md`, `docs/privacy.md`): update them, don't replace them. A task that changes what runs updates the README status table and appends to the devlog.
 - There are no foreign keys in the schema. Events arrive in any order, and the views do the joins.
 - Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Work on the `panoptibot-2/foundation` branch.
@@ -58,6 +60,7 @@ panoptibot/
 scripts/init_db.py, doctor.py, watchdog.py                                     (T3, T11, T10)
 deploy/backup.sh + deploy/systemd/*                                            (T10)
 docs/deploy.md                          runbook + failure drill                (T11)
+docs/README.md, DEVLOG.md, architecture.md, privacy.md   kept current         (T1, T11)
 experiments/legacy_catboost/            v1 ML, reference only, not imported    (T1)
 tests/dbtest.py, tests/factories.py     test helpers                           (T2, T5)
 ```
@@ -67,10 +70,10 @@ tests/dbtest.py, tests/factories.py     test helpers                           (
 ### Task 1: Retire v1 and reset the bot skeleton
 
 **Files:**
-- Delete: `panoptibot/{copycat,graph,analytics,culture,catchup,bonds,visualization,text,events}/`, `panoptibot/commands/{copycat,summary,catchup,stats,influence,emoji_culture,graph,culture,profile,bonds,debug,health}.py`, `panoptibot/bot/session_tracker.py`, `scripts/{cleanup_logs,init_db}.py`, `deploy/`, `FEATURE_PLAN.md`, `docs/migration-guide.md`, `catboost_info/`, `tests/{test_catchup_bullets,test_copycat_core,test_copycat_store,test_culture_memory,test_extractor,test_lm_studio}.py`
+- Delete: `panoptibot/{copycat,graph,analytics,culture,catchup,bonds,visualization,text,events}/`, `panoptibot/commands/{copycat,summary,catchup,stats,influence,emoji_culture,graph,culture,profile,bonds,debug,health}.py`, `panoptibot/bot/session_tracker.py`, `scripts/{cleanup_logs,init_db}.py`, `deploy/`, `FEATURE_PLAN.md`, `docs/migration-guide.md`, `tests/{test_catchup_bullets,test_copycat_core,test_copycat_store,test_culture_memory,test_extractor,test_lm_studio}.py`
 - Move: `panoptibot/ml/` → `experiments/legacy_catboost/`, `scripts/train_model.py` and `tests/test_feature_engineering.py` → `experiments/legacy_catboost/`
 - Rewrite: `panoptibot/bot/config.py`, `panoptibot/bot/logger.py`, `panoptibot/bot/context.py`, `panoptibot/bot/main.py`, `scripts/doctor.py`
-- Modify: `pyproject.toml`, `.gitignore`, `.dockerignore`
+- Modify: `pyproject.toml`, `.dockerignore`, `README.md`, `docs/README.md`, `docs/architecture.md`, `docs/DEVLOG.md`
 - Test: `tests/test_config.py`
 
 **Interfaces:**
@@ -88,7 +91,7 @@ git rm -r -q panoptibot/copycat panoptibot/graph panoptibot/analytics panoptibot
   panoptibot/catchup panoptibot/bonds panoptibot/visualization panoptibot/text panoptibot/events
 git rm -q panoptibot/commands/{copycat,summary,catchup,stats,influence,emoji_culture,graph,culture,profile,bonds,debug,health}.py
 git rm -q panoptibot/bot/session_tracker.py scripts/cleanup_logs.py scripts/init_db.py
-git rm -r -q deploy catboost_info FEATURE_PLAN.md docs/migration-guide.md
+git rm -r -q deploy FEATURE_PLAN.md docs/migration-guide.md
 git rm -q tests/{test_catchup_bullets,test_copycat_core,test_copycat_store,test_culture_memory,test_extractor,test_lm_studio}.py
 mkdir -p experiments
 git mv panoptibot/ml experiments/legacy_catboost
@@ -377,19 +380,28 @@ panoptibot = "panoptibot.bot.main:run"
 panoptibot-doctor = "scripts.doctor:main"
 ```
 
-Append to `.gitignore` and `.dockerignore`:
+Append to `.dockerignore` (`.gitignore` already has both):
 
 ```text
-catboost_info/
 backups/
 ```
 
-- [ ] **Step 8: Run the full suite and compile check**
+- [ ] **Step 8: Update the docs for the retirement**
 
-Run: `uv run python -m unittest discover -s tests -v && uv run python -m compileall -q panoptibot scripts`
-Expected: `test_config`, `test_doctor` and `test_rate_limit` PASS, and compileall prints nothing.
+- `README.md`: in the status table, v1 becomes "Retired on this branch (still on `master`)". In "Run it", drop the
+  Neo4j steps and say the 2.0 runbook arrives in task 11. Remove the link to `docs/migration-guide.md`.
+- `docs/README.md`: replace the v1 deployment guide entry with "v1 deployment guide: removed in task 1, in git
+  history before this commit".
+- `docs/architecture.md`: shorten the v1 section to what was retired and why; `experiments/` now exists.
+- `docs/DEVLOG.md`: append a dated entry: what was removed, what moved to `experiments/legacy_catboost/`.
 
-- [ ] **Step 9: Commit**
+- [ ] **Step 9: Run the full checks**
+
+Run: `uv run python -m unittest discover -s tests -v && dev/check.sh`
+Expected: `test_config`, `test_doctor` and `test_rate_limit` PASS, the entry points are only `panoptibot` and
+`panoptibot-doctor`, and the link check reports 0 broken.
+
+- [ ] **Step 10: Commit**
 
 ```bash
 git add -A
@@ -3640,7 +3652,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 11: Doctor, image, docs, deployment runbook and failure drill
 
 **Files:**
-- Modify: `panoptibot/bot/doctor.py`, `scripts/doctor.py`, `Dockerfile`, `.env.example`, `README.md`, `CLAUDE.md`, `tests/test_doctor.py`
+- Modify: `panoptibot/bot/doctor.py`, `scripts/doctor.py`, `Dockerfile`, `.env.example`, `README.md`, `CLAUDE.md`, `docs/README.md`, `docs/architecture.md`, `docs/DEVLOG.md`, `tests/test_doctor.py`
 - Create: `docs/deploy.md`
 
 **Interfaces:**
@@ -3876,69 +3888,39 @@ sudo loginctl enable-linger "$USER"
 - 7 days of live running pass with no unexplained watchdog alerts.
 ````
 
-- [ ] **Step 7: Rewrite `README.md`**
+- [ ] **Step 7: Update `README.md` and the docs index**
 
-````markdown
-# Panoptibot
+Keep the existing structure (centered logo from `assets/brand/logo.png`, what it does, status, how it works, run
+it, privacy, documentation). Change only what the foundation made true, and claim only what Step 10 and the
+failure drill verified:
 
-![Panoptibot Logo](public/logo.png)
-
-A self-hosted **cultural observatory and collective memory system** for one small Discord
-server: *Observe* the culture, *Understand* context and change, *Remember* the community.
-
-## Status: Panoptibot 2.0, spec 1 (Foundation)
-
-- Postgres is the source of truth; Qdrant is provisioned as a derived index (used from spec 2).
-- Lossless ingestion: live events plus a reconciler that uses Discord history as the durable
-  queue (resumable backfill, catch-up after downtime, weekly verify for deletions and edits).
-- Privacy gate: `scope.toml` is the published policy *and* the enforced config. No message text
-  is stored until both admins approve and a notice period passes. Members can `/privacy optout`.
-- Reliability: the bot never dies because a dependency is down; an external watchdog on
-  the GPU host alerts the admin channel via webhook.
-
-Analysis (episodes, lore evolution, chronicle, culture atlas, models) arrives in spec 2; the
-public surface (weekly observer, recall, time capsule) in spec 3. See `docs/superpowers/specs/`.
-
-## Commands
-
-- `/privacy show | optout | optin`: everyone
-- `/health`: admins, admin channel
-- `/help`
-
-## Run it
-
-See `docs/deploy.md`. Local development:
+- Status table: spec 1 row becomes "Implemented" with what was verified (tests, failure drill date). Leave the
+  failure drill row out if it has not been run yet and say so.
+- "Run it": replace the v1 block with
 
 ```bash
 uv sync
+cp .env.example .env
 docker compose up -d postgres qdrant
 uv run panoptibot-init-db
 uv run panoptibot-doctor
 uv run panoptibot
+dev/check.sh        # set TEST_DATABASE_URL to run the database tests too
 ```
 
-## Tests
+  and link `docs/deploy.md` for production.
+- Add a "Commands" line: `/privacy show | optout | optin` (everyone), `/health` (admins, admin channel), `/help`.
+- Replace screenshots-pending text only with real, sanitized output (for example a `/health` reply with IDs
+  removed), or leave it.
+- `docs/README.md`: add the runbook under "Use it". `docs/architecture.md`: mark the 2.0 section as implemented and
+  drop the v1 section to a pointer into the devlog. `docs/privacy.md`: change "designed, not running yet" only if
+  the gate code is deployed.
+- `docs/DEVLOG.md`: append a dated entry for the foundation: what was built, what the failure drill showed, what
+  changed from the spec (for example `/privacy` becoming `/privacy show`).
 
-```bash
-export TEST_DATABASE_URL="postgresql://panoptibot_app:<POSTGRES_PASSWORD>@127.0.0.1:5432/postgres"
-uv run python -m unittest discover -s tests
-uv run python -m compileall -q panoptibot scripts
-```
-````
+- [ ] **Step 8: Update `CLAUDE.md`**
 
-- [ ] **Step 8: Rewrite `CLAUDE.md`**
-
-````markdown
-# CLAUDE.md
-
-Guidance for Claude Code in this repository.
-
-## What this is
-
-Panoptibot 2.0: a self-hosted cultural observatory and collective memory for ONE Discord server.
-Specs: `docs/superpowers/specs/` (1 Foundation, 2 Analysis core, 3 Public surface).
-
-## Commands
+Keep it short. Replace the Commands block with:
 
 ```bash
 uv sync
@@ -3948,31 +3930,16 @@ uv run panoptibot-doctor           # logs dir, scope.toml, database
 uv run panoptibot                  # the bot
 uv run panoptibot-watchdog         # runs on the GPU host, not the bot host
 export TEST_DATABASE_URL=postgresql://panoptibot_app:<pw>@127.0.0.1:5432/postgres
-uv run python -m unittest discover -s tests
+dev/check.sh
 ```
 
-## Architecture
+Drop the "v1 needs Neo4j" note and add these rules:
 
-- `ingest/live.py`: Discord events → `ingest/store.py` upserts. Failures are logged, never raised.
-- `ingest/reconciler.py`: Discord history is the durable queue (backfill, catch-up, weekly
-  verify). `HistorySource` protocol; `ingest/discord_adapter.py` is the discord.py implementation.
-- `scope/`: `scope.toml` = policy + config. `content_state_for` decides pending/stored/withheld;
-  the gate (`scope/gate.py`) opens content collection after approval and the notice period.
-- `db/`: per-operation connections (`Database`), numbered SQL migrations, `panoptibot_ml` role.
-- `bot/runtime.py`: heartbeat (60s), reconcile/gate loop (30 min or on wake), log cleanup.
-- `ops/watchdog.py`: pure alert logic for the the GPU host watchdog.
-
-## Rules
-
-- Anything downstream (analysis, training, indexing) reads ONLY `v_messages`, `v_reactions`,
-  `v_members`. Never read raw tables for content.
+- Anything downstream (analysis, training, indexing) reads ONLY `v_messages`, `v_reactions`, `v_members`. Never
+  read raw tables for content.
 - `content`/`raw` must be NULL unless `content_state='stored'` (DB CHECK enforces it).
 - Backfilled reactions have `reacted_at = NULL`; never derive time-based labels from them.
 - The bot must never crash on a missing dependency: log, degrade, retry.
-- New slash command: `panoptibot/commands/x.py` with `register(tree, services)`, register in
-  `bot/main.py`, gate with `enforce_command_access` (admin) or `enforce_user_command_access`.
-- `experiments/legacy_catboost/` is reference-only; never import it from `panoptibot/`.
-````
 
 - [ ] **Step 9: Build the image and run the doctor in it**
 
@@ -3981,13 +3948,13 @@ Expected: `logs_dir: ok`, `database: ok`, and for `scope`: FAILED with the repo 
 
 - [ ] **Step 10: Final full verification**
 
-Run: `uv run python -m unittest discover -s tests -v && uv run python -m compileall -q panoptibot scripts && git status --short`
+Run: `uv run python -m unittest discover -s tests -v && dev/check.sh && git status --short`
 Expected: every test PASSes with `TEST_DATABASE_URL` set (0 skipped), compileall is silent, and the only changes listed are this task's files.
 
 - [ ] **Step 11: Commit**
 
 ```bash
-git add panoptibot/bot/doctor.py scripts/doctor.py tests/test_doctor.py Dockerfile .env.example README.md CLAUDE.md docs/deploy.md
+git add panoptibot/bot/doctor.py scripts/doctor.py tests/test_doctor.py Dockerfile .env.example README.md CLAUDE.md docs/
 git commit -m "docs: deploy runbook, failure drill, README/CLAUDE.md for 2.0 foundation
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
