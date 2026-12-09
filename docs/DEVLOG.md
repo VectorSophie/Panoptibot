@@ -94,3 +94,10 @@ gitignored `scope.local.toml`. `panoptibot/scope/policy.py` loads and validates 
 scope and renders the policy notice. `gate.py` is the state machine that keeps message text out of the database until
 the scope is approved and the notice period has passed. `notice_days = 0` is allowed (collection starts right after
 the notice); negative values are rejected. Nothing calls the gate yet.
+
+## 2026-12-09, Heartbeat, error counter and background runtime
+
+Plan task 8. The bot now runs in the background: a heartbeat row every 60 s (latency, gate state, errors in the last
+hour), a gate and reconcile loop every 30 min and a daily log cleanup. The gate step and the reconcile step fail
+independently, so a notice that cannot be posted does not stop history ingestion. Failed channels are logged as one
+error event per run. Posting the notice wakes the loop at once, so `notice_days = 0` opens the gate on the next tick.
