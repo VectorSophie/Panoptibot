@@ -6,10 +6,14 @@ from datetime import datetime
 import psycopg
 from psycopg.types.json import Jsonb
 
-from panoptibot.ingest.facts import AuthorFacts, ChannelFacts, MessageFacts
+from panoptibot.ingest.facts import DISCORD_EPOCH_MS, AuthorFacts, ChannelFacts, MessageFacts
 from panoptibot.scope.policy import Scope, channel_in_scope, content_state_for
 
 PURGE = "content = NULL, raw = NULL"
+# Incoming row is at least as new as the stored one (an unedited version is the oldest).
+FRESH = "COALESCE(EXCLUDED.edited_at >= messages.edited_at, messages.edited_at IS NULL)"
+# Take the incoming content: fresh, and not a closed gate's 'pending' over stored content.
+TAKE = f"({FRESH} AND NOT (EXCLUDED.content_state = 'pending' AND messages.content_state = 'stored'))"
 
 
 async def upsert_channel(conn: psycopg.AsyncConnection, ch: ChannelFacts, *, in_scope: bool) -> None:
@@ -42,7 +46,9 @@ async def set_member_left(conn: psycopg.AsyncConnection, user_id: int, left_at: 
 
 async def _opted_out(conn: psycopg.AsyncConnection, user_id: int) -> bool:
     row = await (
-        await conn.execute("SELECT opted_out_at IS NOT NULL FROM members WHERE id = %s", (user_id,))
+        await conn.execute(
+            "SELECT opted_out_at IS NOT NULL FROM members WHERE id = %s FOR SHARE", (user_id,)
+        )
     ).fetchone()
     return bool(row and row[0])
 
@@ -55,51 +61,64 @@ async def upsert_message(
     source: str,
     verified_at: datetime | None = None,
 ) -> None:
-    await upsert_member(conn, m.author)
-    state = content_state_for(
-        gate_open=gate_open,
-        author_is_bot=m.author.is_bot,
-        author_opted_out=await _opted_out(conn, m.author.id),
-    )
-    keep = state == "stored"
-    # A closed gate (e.g. during a scope re-notice) never downgrades already-stored content;
-    # 'withheld' (opt-out, bot) always wins.
-    await conn.execute(
-        """INSERT INTO messages (id, channel_id, author_id, created_at, edited_at, reply_to_id,
-             mention_ids, attachment_meta, sticker_ids, content, content_state, raw, source, verified_at)
-           VALUES (%s, %s, %s, %s, %s, %s, %s::bigint[], %s, %s::bigint[], %s, %s, %s, %s, %s)
-           ON CONFLICT (id) DO UPDATE SET
-             edited_at = EXCLUDED.edited_at,
-             mention_ids = EXCLUDED.mention_ids,
-             attachment_meta = EXCLUDED.attachment_meta,
-             sticker_ids = EXCLUDED.sticker_ids,
-             content = CASE WHEN EXCLUDED.content_state = 'pending' AND messages.content_state = 'stored'
-                            THEN messages.content ELSE EXCLUDED.content END,
-             raw = CASE WHEN EXCLUDED.content_state = 'pending' AND messages.content_state = 'stored'
-                        THEN messages.raw ELSE EXCLUDED.raw END,
-             content_state = CASE WHEN EXCLUDED.content_state = 'pending' AND messages.content_state = 'stored'
-                                  THEN 'stored' ELSE EXCLUDED.content_state END,
-             deleted_at = NULL,
-             verified_at = COALESCE(EXCLUDED.verified_at, messages.verified_at)""",
-        (
-            m.id, m.channel_id, m.author.id, m.created_at, m.edited_at, m.reply_to_id,
-            list(m.mention_ids), Jsonb(list(m.attachment_meta)), list(m.sticker_ids),
-            m.content if keep else None, state, Jsonb(m.raw) if keep else None, source, verified_at,
-        ),
-    )
+    # The member row stays locked until commit, so set_opt_out (which updates that row in its own
+    # transaction) cannot commit between the opt-out check and the insert.
+    async with conn.transaction():
+        await upsert_member(conn, m.author)
+        state = content_state_for(
+            gate_open=gate_open,
+            author_is_bot=m.author.is_bot,
+            author_opted_out=await _opted_out(conn, m.author.id),
+        )
+        keep = state == "stored"
+        # Deleted rows never change. 'withheld' (opt-out, bot) always wins. A stale replay never
+        # reverts an edit, and a closed gate never downgrades already-stored content.
+        await conn.execute(
+            f"""INSERT INTO messages (id, channel_id, author_id, created_at, edited_at, reply_to_id,
+                 mention_ids, attachment_meta, sticker_ids, content, content_state, raw, source, verified_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s::bigint[], %s, %s::bigint[], %s, %s, %s, %s, %s)
+               ON CONFLICT (id) DO UPDATE SET
+                 edited_at = CASE WHEN {FRESH} THEN EXCLUDED.edited_at ELSE messages.edited_at END,
+                 mention_ids = CASE WHEN {FRESH} THEN EXCLUDED.mention_ids ELSE messages.mention_ids END,
+                 attachment_meta = CASE WHEN {FRESH} THEN EXCLUDED.attachment_meta
+                                        ELSE messages.attachment_meta END,
+                 sticker_ids = CASE WHEN {FRESH} THEN EXCLUDED.sticker_ids ELSE messages.sticker_ids END,
+                 content = CASE WHEN EXCLUDED.content_state = 'withheld' THEN NULL
+                                WHEN {TAKE} THEN EXCLUDED.content ELSE messages.content END,
+                 raw = CASE WHEN EXCLUDED.content_state = 'withheld' THEN NULL
+                            WHEN {TAKE} THEN EXCLUDED.raw ELSE messages.raw END,
+                 content_state = CASE WHEN EXCLUDED.content_state = 'withheld' THEN 'withheld'
+                                      WHEN {TAKE} THEN EXCLUDED.content_state
+                                      ELSE messages.content_state END,
+                 verified_at = COALESCE(EXCLUDED.verified_at, messages.verified_at)
+               WHERE messages.deleted_at IS NULL""",
+            (
+                m.id, m.channel_id, m.author.id, m.created_at, m.edited_at, m.reply_to_id,
+                list(m.mention_ids), Jsonb(list(m.attachment_meta)), list(m.sticker_ids),
+                m.content if keep else None, state, Jsonb(m.raw) if keep else None, source, verified_at,
+            ),
+        )
 
 
 async def mark_deleted(conn: psycopg.AsyncConnection, message_id: int, *, at: datetime) -> None:
+    """Deletion is final. A delete seen before its create leaves a tombstone row (channel and
+    author unknown, so 0; created_at from the snowflake) that a later create cannot fill."""
     await conn.execute(
-        f"UPDATE messages SET deleted_at = %s, content_state = 'deleted', {PURGE}"
-        " WHERE id = %s AND deleted_at IS NULL",
-        (at, message_id),
+        f"""INSERT INTO messages (id, channel_id, author_id, created_at, deleted_at, content_state, source)
+           VALUES (%s, 0, 0, to_timestamp(((%s::bigint >> 22) + {DISCORD_EPOCH_MS}) / 1000.0), %s,
+                   'deleted', 'live')
+           ON CONFLICT (id) DO UPDATE SET deleted_at = EXCLUDED.deleted_at, content_state = 'deleted', {PURGE}
+           WHERE messages.deleted_at IS NULL""",
+        (message_id, message_id, at),
     )
 
 
 async def mark_unseen_deleted(
     conn: psycopg.AsyncConnection, channel_id: int, seen_ids: list[int], *, before_id: int, at: datetime
 ) -> int:
+    """Mark rows in the window `id < before_id` that are not in `seen_ids` as deleted. Deletion is
+    final, so pass only a window that was fetched completely: an empty `seen_ids` marks every row
+    in the window deleted."""
     cur = await conn.execute(
         f"UPDATE messages SET deleted_at = %s, content_state = 'deleted', {PURGE}"
         " WHERE channel_id = %s AND id < %s AND deleted_at IS NULL AND id <> ALL(%s::bigint[])",
@@ -117,11 +136,15 @@ async def add_reaction(
     reacted_at: datetime | None,
     source: str,
 ) -> None:
+    # Only a newer live add revives a removed reaction. A backfill never does: its user list may
+    # predate a live removal.
     await upsert_member(conn, user)
     await conn.execute(
         """INSERT INTO reactions (message_id, user_id, emoji, reacted_at, source)
            VALUES (%s, %s, %s, %s, %s)
-           ON CONFLICT (message_id, user_id, emoji) DO UPDATE SET removed_at = NULL,
+           ON CONFLICT (message_id, user_id, emoji) DO UPDATE SET
+             removed_at = CASE WHEN EXCLUDED.source = 'live' AND EXCLUDED.reacted_at >= reactions.removed_at
+                               THEN NULL ELSE reactions.removed_at END,
              reacted_at = COALESCE(reactions.reacted_at, EXCLUDED.reacted_at)""",
         (message_id, user.id, emoji, reacted_at, source),
     )
@@ -150,13 +173,17 @@ async def clear_reactions(
 async def sync_reaction_users(
     conn: psycopg.AsyncConnection, message_id: int, emoji: str, users: list[AuthorFacts], *, at: datetime
 ) -> None:
-    for user in users:
-        await add_reaction(conn, message_id, user, emoji, reacted_at=None, source="backfill")
-    await conn.execute(
-        "UPDATE reactions SET removed_at = %s WHERE message_id = %s AND emoji = %s"
-        " AND removed_at IS NULL AND user_id <> ALL(%s::bigint[])",
-        (at, message_id, emoji, [user.id for user in users]),
-    )
+    """`at` should be taken before `users` was fetched: live reactions added at or after it are
+    kept. Removed reactions are not revived (see add_reaction)."""
+    async with conn.transaction():
+        for user in users:
+            await add_reaction(conn, message_id, user, emoji, reacted_at=None, source="backfill")
+        await conn.execute(
+            "UPDATE reactions SET removed_at = %s WHERE message_id = %s AND emoji = %s"
+            " AND removed_at IS NULL AND user_id <> ALL(%s::bigint[])"
+            " AND (reacted_at IS NULL OR reacted_at < %s)",
+            (at, message_id, emoji, [user.id for user in users], at),
+        )
 
 
 async def active_reaction_counts(conn: psycopg.AsyncConnection, message_id: int) -> dict[str, int]:
@@ -173,38 +200,40 @@ async def active_reaction_counts(conn: psycopg.AsyncConnection, message_id: int)
 async def set_opt_out(
     conn: psycopg.AsyncConnection, user: AuthorFacts, opted_out: bool, *, at: datetime
 ) -> int:
-    await upsert_member(conn, user)
-    await conn.execute(
-        "UPDATE members SET opted_out_at = %s WHERE id = %s", (at if opted_out else None, user.id)
-    )
-    if not opted_out:
-        return 0
-    cur = await conn.execute(
-        f"UPDATE messages SET content_state = 'withheld', {PURGE}"
-        " WHERE author_id = %s AND content_state IN ('stored', 'pending')",
-        (user.id,),
-    )
-    return cur.rowcount
+    async with conn.transaction():
+        await upsert_member(conn, user)
+        await conn.execute(
+            "UPDATE members SET opted_out_at = %s WHERE id = %s", (at if opted_out else None, user.id)
+        )
+        if not opted_out:
+            return 0
+        cur = await conn.execute(
+            f"UPDATE messages SET content_state = 'withheld', {PURGE}"
+            " WHERE author_id = %s AND content_state IN ('stored', 'pending')",
+            (user.id,),
+        )
+        return cur.rowcount
 
 
 async def apply_channel_scope(conn: psycopg.AsyncConnection, scope: Scope) -> int:
     """Recompute in_scope from scope.toml + stored channel metadata, and purge anything that
     left scope. Never depends on whether Discord currently returns a channel."""
-    rows = await (await conn.execute("SELECT id, parent_id, category_id FROM channels")).fetchall()
-    out = [
-        cid
-        for cid, parent_id, category_id in rows
-        if not channel_in_scope(scope, channel_id=cid, parent_id=parent_id, category_id=category_id)
-    ]
-    await conn.execute("UPDATE channels SET in_scope = (id <> ALL(%s::bigint[]))", (out,))
-    await conn.execute(
-        "DELETE FROM reactions WHERE message_id IN"
-        " (SELECT id FROM messages WHERE channel_id = ANY(%s::bigint[]))",
-        (out,),
-    )
-    cur = await conn.execute("DELETE FROM messages WHERE channel_id = ANY(%s::bigint[])", (out,))
-    await conn.execute("DELETE FROM ingest_cursors WHERE channel_id = ANY(%s::bigint[])", (out,))
-    return cur.rowcount
+    async with conn.transaction():
+        rows = await (await conn.execute("SELECT id, parent_id, category_id FROM channels")).fetchall()
+        out = [
+            cid
+            for cid, parent_id, category_id in rows
+            if not channel_in_scope(scope, channel_id=cid, parent_id=parent_id, category_id=category_id)
+        ]
+        await conn.execute("UPDATE channels SET in_scope = (id <> ALL(%s::bigint[]))", (out,))
+        await conn.execute(
+            "DELETE FROM reactions WHERE message_id IN"
+            " (SELECT id FROM messages WHERE channel_id = ANY(%s::bigint[]))",
+            (out,),
+        )
+        cur = await conn.execute("DELETE FROM messages WHERE channel_id = ANY(%s::bigint[])", (out,))
+        await conn.execute("DELETE FROM ingest_cursors WHERE channel_id = ANY(%s::bigint[])", (out,))
+        return cur.rowcount
 
 
 @dataclass(slots=True)

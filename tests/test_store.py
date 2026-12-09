@@ -1,4 +1,6 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from unittest import mock
+import asyncio
 import unittest
 
 import psycopg
@@ -11,6 +13,21 @@ from panoptibot.ingest import store
 NOW = datetime(2026, 12, 9, tzinfo=UTC)
 
 
+class FailOn:
+    """Connection proxy whose execute raises on the first query containing `needle`."""
+
+    def __init__(self, conn: psycopg.AsyncConnection, needle: str) -> None:
+        self._conn, self._needle = conn, needle
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._conn, name)
+
+    async def execute(self, query: str, *args: object, **kwargs: object) -> object:
+        if self._needle in query:
+            raise RuntimeError("injected failure")
+        return await self._conn.execute(query, *args, **kwargs)
+
+
 async def one(conn: psycopg.AsyncConnection, query: str, *params: object) -> tuple:
     return await (await conn.execute(query, params)).fetchone()
 
@@ -19,7 +36,7 @@ async def one(conn: psycopg.AsyncConnection, query: str, *params: object) -> tup
 class StoreTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self._db = fresh_database()
-        url = await self._db.__aenter__()
+        self.url = url = await self._db.__aenter__()
         self.conn = await psycopg.AsyncConnection.connect(url, autocommit=True)
         await store.upsert_channel(self.conn, CHANNEL, in_scope=True)
 
@@ -88,11 +105,107 @@ class StoreTest(unittest.IsolatedAsyncioTestCase):
         await store.upsert_channel(self.conn, thread, in_scope=True)
         await store.upsert_message(self.conn, make_message(1, channel_id=300), gate_open=True, source="live")
         await store.upsert_message(self.conn, make_message(2, channel_id=101), gate_open=True, source="live")
+        for mid in (1, 2):
+            await store.add_reaction(self.conn, mid, make_author(), "A", reacted_at=NOW, source="live")
+        for cid in (300, 101):
+            await store.save_cursor(self.conn, store.Cursor(cid, newest_seen_id=5))
         purged = await store.apply_channel_scope(self.conn, make_scope())
         rows = await (await self.conn.execute("SELECT id, in_scope FROM channels ORDER BY id")).fetchall()
         self.assertEqual(purged, 1)
         self.assertEqual(rows, [(100, True), (101, True), (300, False)])
         self.assertEqual(await one(self.conn, "SELECT array_agg(id) FROM messages"), ([2],))
+        self.assertEqual(await one(self.conn, "SELECT array_agg(message_id) FROM reactions"), ([2],))
+        self.assertEqual(await one(self.conn, "SELECT array_agg(channel_id) FROM ingest_cursors"), ([101],))
+
+    async def test_apply_channel_scope_is_all_or_nothing(self) -> None:
+        excluded = ChannelFacts(id=300, name="vent", kind="TextChannel", parent_id=None, category_id=900)
+        await store.upsert_channel(self.conn, excluded, in_scope=True)
+        await store.upsert_message(self.conn, make_message(1, channel_id=300), gate_open=True, source="live")
+        with self.assertRaises(RuntimeError):
+            await store.apply_channel_scope(FailOn(self.conn, "DELETE FROM ingest_cursors"), make_scope())
+        self.assertEqual(await one(self.conn, "SELECT in_scope FROM channels WHERE id = 300"), (True,))
+        self.assertEqual(await one(self.conn, "SELECT count(*) FROM messages"), (1,))
+
+    async def test_set_opt_out_is_all_or_nothing(self) -> None:
+        await store.upsert_message(self.conn, make_message(1), gate_open=True, source="live")
+        with self.assertRaises(RuntimeError):
+            await store.set_opt_out(FailOn(self.conn, "UPDATE messages"), make_author(), True, at=NOW)
+        self.assertEqual(await one(self.conn, "SELECT opted_out_at FROM members WHERE id = 10"), (None,))
+
+    async def test_replayed_create_never_resurrects_a_deleted_message(self) -> None:
+        await store.upsert_message(self.conn, make_message(1), gate_open=True, source="live")
+        await store.mark_deleted(self.conn, 1, at=NOW)
+        await store.upsert_message(self.conn, make_message(1), gate_open=True, source="backfill")
+        row = await one(self.conn, "SELECT content_state, content, raw, deleted_at FROM messages WHERE id = 1")
+        self.assertEqual(row, ("deleted", None, None, NOW))
+
+    async def test_delete_before_create_leaves_a_tombstone(self) -> None:
+        await store.mark_deleted(self.conn, 1, at=NOW)
+        await store.upsert_message(self.conn, make_message(1), gate_open=True, source="live")
+        row = await one(self.conn, "SELECT content_state, content, raw, deleted_at FROM messages WHERE id = 1")
+        self.assertEqual(row, ("deleted", None, None, NOW))
+
+    async def test_opt_out_racing_an_insert_never_leaves_content(self) -> None:
+        await store.upsert_member(self.conn, make_author())
+        other = await psycopg.AsyncConnection.connect(self.url, autocommit=True)
+        self.addAsyncCleanup(other.close)
+        real = store.content_state_for
+        tasks = []
+
+        async def opt_out_now() -> None:
+            await store.set_opt_out(other, make_author(), True, at=NOW)
+
+        def racing(**kwargs: bool) -> str:
+            # The opt-out starts after the check and before the insert.
+            tasks.append(asyncio.create_task(opt_out_now()))
+            return real(**kwargs)
+
+        async def slow_execute(query: str, *args: object, **kwargs: object) -> object:
+            if query.lstrip().startswith("INSERT INTO messages"):
+                await asyncio.sleep(0.3)  # give the opt-out time to commit if nothing blocks it
+            return await type(self.conn).execute(self.conn, query, *args, **kwargs)
+
+        with mock.patch.object(store, "content_state_for", racing), \
+                mock.patch.object(self.conn, "execute", slow_execute):
+            await store.upsert_message(self.conn, make_message(1), gate_open=True, source="live")
+        await asyncio.gather(*tasks)
+        self.assertEqual(await one(self.conn, "SELECT content_state, content, raw FROM messages"), ("withheld", None, None))
+        await store.upsert_message(self.conn, make_message(1), gate_open=True, source="backfill")
+        self.assertEqual(await one(self.conn, "SELECT content_state, content, raw FROM messages"), ("withheld", None, None))
+
+    async def test_stale_replay_does_not_revert_an_edit(self) -> None:
+        later = NOW + timedelta(hours=1)
+        await store.upsert_message(self.conn, make_message(1, content="v2", edited_at=later), gate_open=True, source="live")
+        await store.upsert_message(self.conn, make_message(1, content="v1"), gate_open=True, source="backfill")
+        await store.upsert_message(self.conn, make_message(1, content="v1.5", edited_at=NOW), gate_open=True, source="backfill")
+        self.assertEqual(await one(self.conn, "SELECT content, edited_at FROM messages"), ("v2", later))
+
+    async def test_open_gate_fills_a_pending_row_of_the_same_version(self) -> None:
+        for edited_at in (None, NOW):
+            await store.upsert_message(self.conn, make_message(1, edited_at=edited_at), gate_open=False, source="live")
+            await store.upsert_message(self.conn, make_message(1, edited_at=edited_at), gate_open=True, source="backfill")
+            self.assertEqual(await one(self.conn, "SELECT content_state, content FROM messages"), ("stored", "hello"))
+
+    async def test_backfill_never_revives_a_live_removal(self) -> None:
+        a = make_author()
+        await store.sync_reaction_users(self.conn, 1, "A", [a], at=NOW)
+        await store.remove_reaction(self.conn, 1, a.id, "A", at=NOW + timedelta(seconds=1))
+        # A backfill whose user list was fetched before the removal arrives after it.
+        await store.sync_reaction_users(self.conn, 1, "A", [a], at=NOW + timedelta(seconds=2))
+        self.assertEqual(await store.active_reaction_counts(self.conn, 1), {})
+        await store.add_reaction(self.conn, 1, a, "A", reacted_at=NOW + timedelta(seconds=3), source="live")
+        self.assertEqual(await store.active_reaction_counts(self.conn, 1), {"A": 1})
+
+    async def test_backfill_keeps_live_reactions_added_after_the_fetch(self) -> None:
+        fetched_at = NOW
+        await store.add_reaction(self.conn, 1, make_author(11, "b"), "A", reacted_at=NOW + timedelta(seconds=1), source="live")
+        await store.sync_reaction_users(self.conn, 1, "A", [make_author()], at=fetched_at)
+        self.assertEqual(await store.active_reaction_counts(self.conn, 1), {"A": 2})
+
+    async def test_mark_unseen_deleted_with_no_seen_ids_marks_the_whole_window(self) -> None:
+        for mid in (1, 2, 3):
+            await store.upsert_message(self.conn, make_message(mid), gate_open=True, source="live")
+        self.assertEqual(await store.mark_unseen_deleted(self.conn, 100, [], before_id=3, at=NOW), 2)
 
     async def test_member_left_is_not_cleared_by_later_upserts(self) -> None:
         await store.upsert_member(self.conn, make_author())
