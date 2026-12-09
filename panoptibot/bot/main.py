@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
+
 import discord
 from discord import app_commands
 
@@ -9,6 +12,7 @@ from panoptibot.bot.logger import JsonlLogger
 from panoptibot.bot.rate_limit import SlidingWindowRateLimiter
 from panoptibot.commands import help as help_command
 from panoptibot.db.database import Database
+from panoptibot.bot.runtime import Runtime
 from panoptibot.ingest import live
 from panoptibot.scope.policy import load_scope
 
@@ -31,10 +35,26 @@ class PanoptibotClient(discord.Client):
             db=Database(settings.database_url),
             scope=load_scope(settings.scope_path),
         )
+        self.runtime = Runtime(self, self.services)
+        self._tasks: list[asyncio.Task[None]] = []
 
     async def setup_hook(self) -> None:
         help_command.register(self.tree, self.services)
         await self._sync_commands()
+        self._tasks = self.runtime.start()
+
+    async def on_ready(self) -> None:
+        guild = self.get_guild(self.services.scope.guild_id)
+        if guild is not None:
+            await self.runtime.sync_members(guild)
+
+    async def close(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        for task in self._tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        await super().close()
 
     async def _sync_commands(self) -> None:
         guild_id = self.services.settings.guild_id
