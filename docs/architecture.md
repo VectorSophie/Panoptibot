@@ -1,6 +1,6 @@
 # Architecture
 
-How Panoptibot is put together: what v1 was, and the 2.0 foundation that replaces it. The
+How Panoptibot is put together: the 2.0 foundation that replaces v1. The
 binding design is [spec 1](superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md); this page is the map.
 
 ## Repository layout
@@ -21,14 +21,10 @@ weights and any Discord export. `.gitignore` and the sdist allowlist in `pyproje
 
 ## v1 (retired)
 
-v1 wrote Discord events to a Neo4j graph and served admin analytics commands, Copycat away-replies and a CatBoost
-`/summary` ranker. Plan task 1 removed all of it from this branch; it remains on `master` and in git history. The
-CatBoost code moved to `experiments/legacy_catboost/` as a reference only.
+v1 is gone from this branch and remains on `master`. What it was and why it was retired is in the
+[devlog](DEVLOG.md#2026-08-27-down).
 
-It was retired because of its failure mode: the bot needed Neo4j at startup, Neo4j stopped, and the bot stayed down
-from 2026-08-27 with no alert, while log retention deleted the only other record.
-
-## 2.0 foundation (spec 1)
+## 2.0 foundation (spec 1, implemented, not yet deployed)
 
 ```mermaid
 flowchart TB

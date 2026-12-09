@@ -7,10 +7,10 @@ ENV UV_CACHE_DIR=/tmp/uv-cache
 
 RUN pip install --no-cache-dir uv
 
-COPY pyproject.toml uv.lock README.md ./
+COPY pyproject.toml uv.lock README.md scope.toml ./
 COPY panoptibot ./panoptibot
 COPY scripts ./scripts
 
 RUN uv sync --frozen --no-dev
 
-CMD ["uv", "run", "panoptibot"]
+CMD ["uv", "run", "--frozen", "panoptibot"]

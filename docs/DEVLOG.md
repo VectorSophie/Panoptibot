@@ -118,3 +118,26 @@ hour, or Postgres is unreachable. It alerts once per problem and once on recover
 file. `deploy/backup.sh` writes a nightly `pg_dump`, keeps 14 and mirrors them to the GPU host with rsync. Systemd user
 units and timers are in `deploy/systemd/`. The webhook URL, database URL and remote path come from environment files
 that are not committed. Nothing is installed or deployed yet.
+
+## 2026-12-09, Foundation implemented, not yet deployed
+
+Plan tasks 5 to 7 and 11 had no entries above; this one covers the ingestion work and the finish. Built: the ingest store
+(messages, reactions, members, channels, cursors), the reconciler (resumable backfill, catch-up, verify, content fill),
+the live Discord handlers, a doctor that checks the logs directory, the scope file and the database, the Docker image
+and the deployment runbook in `docs/deploy.md`. All 82 tests pass against a real Postgres. Nothing is deployed and the
+failure drill has not been run; the runbook describes both.
+
+What changed from the spec and plan during review:
+
+- Deletes are final. A delete that arrives before its create leaves a content-free marker, so the late create cannot
+  bring the message back. Deletions in out-of-scope channels are not recorded at all.
+- Opt-out is checked atomically with the save, so a message cannot be stored in the gap after a member opts out.
+- Stale replays cannot undo edits or revive reactions that were removed.
+- The views are `security_barrier`. A test showed that a cast error in a user query could leak text that the view
+  filters out.
+- One failing channel no longer stops the reconciler, and the gate and the reconciler fail independently.
+- Commands always reply, even when the database is down.
+- `/privacy` became `/privacy show`, because Discord cannot invoke a command group directly.
+- `/health` shows done or backfilling per channel, not a percentage, because Discord gives no totals.
+- The deployed scope lives in the gitignored `scope.local.toml`, selected with `SCOPE_FILE` in `.env`. The committed
+  `scope.toml` stays a template.
