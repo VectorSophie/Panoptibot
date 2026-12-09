@@ -25,7 +25,7 @@ with a CatBoost model trained daily on feedback logs. Plots for activity, emoji 
 `FEATURE_PLAN.md` listed twenty improvements. Four were built the same day: lookback parameters, `/help` and
 aliases (A), a cached ID-to-name resolver (B), `/profile` (C), embeds (D). The rest (search, alerts, sentiment,
 topic detection, LLM summaries, auto roles, webhooks, a dashboard) was never started. The plan was dropped in
-December in favour of the 2.0 direction; it remains in git history at commit `06b5696`.
+December in favour of the 2.0 direction; it remains in git history at commit `0dc32ce`.
 
 ## 2026-08-27, down
 
