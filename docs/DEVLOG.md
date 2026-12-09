@@ -79,3 +79,10 @@ key required) plus the bot service, replacing the v1 Neo4j file. Added `panoptib
 (one short-lived psycopg connection per operation, `ping`), a small migration runner and `001_core.sql` with the
 channel, member, message, reaction, cursor, heartbeat and scope tables. A check constraint forbids message
 content unless its state is `stored`. The bot does not use the database yet.
+
+## 2026-12-09, Filtered views, the read-only ML role and init-db
+
+Plan task 3. `002_views.sql` adds `v_members`, `v_messages` and `v_reactions`, which drop out-of-scope channels,
+opted-out members, bots, deleted messages and anything whose content is not stored. `panoptibot_ml` can read only
+those views and `heartbeat`. New `panoptibot-init-db` applies migrations and, when `ML_DB_PASSWORD` is set,
+creates or refreshes that role.
