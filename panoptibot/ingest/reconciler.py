@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+import logging
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 
@@ -10,6 +11,9 @@ from panoptibot.db.database import Database
 from panoptibot.ingest import store
 from panoptibot.ingest.facts import ChannelFacts, FetchedMessage, snowflake_at
 from panoptibot.scope.policy import Scope, channel_in_scope
+
+
+log = logging.getLogger(__name__)
 
 
 class HistorySource(Protocol):
@@ -25,6 +29,7 @@ class RunSummary:
     channels: int = 0
     ingested: int = 0
     deleted: int = 0
+    failed: list[int] = field(default_factory=list)  # channel ids whose sync raised
 
 
 class Reconciler:
@@ -65,20 +70,26 @@ class Reconciler:
         summary = RunSummary()
         for ch in channels:
             if self._in_scope(ch):
-                await self._sync_channel(ch.id, force_verify, summary)
-                summary.channels += 1
+                try:
+                    await self._sync_channel(ch.id, force_verify, summary)
+                    summary.channels += 1
+                except Exception:  # one channel's failure must not stop the others; cursor keeps its last saved page
+                    log.exception("reconcile failed for channel %s", ch.id)
+                    summary.failed.append(ch.id)
         await self.beat({"phase": "done", **asdict(summary)})
         return summary
 
     async def _sync_channel(self, channel_id: int, force_verify: bool, summary: RunSummary) -> None:
         async with self.db.connection() as conn:
             cursor = await store.load_cursor(conn, channel_id)
+        resumed = cursor.oldest_seen_id is not None  # earlier runs already ingested some pages
         if cursor.newest_seen_id is not None:
             await self._consume(self.source.history(channel_id, after=cursor.newest_seen_id), cursor, summary)
         if not cursor.backfill_complete:
             await self._consume(self.source.history(channel_id, before=cursor.oldest_seen_id), cursor, summary)
             cursor.backfill_complete = True
-            cursor.last_verified_at = self.clock()  # a full backfill is as good as a verify
+            if not resumed:  # only a single-pass backfill is as good as a verify
+                cursor.last_verified_at = self.clock()
         elif force_verify or (
             cursor.last_verified_at is None or self.clock() - cursor.last_verified_at >= self.verify_every
         ):

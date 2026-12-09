@@ -20,10 +20,12 @@ class FakeSource:
     def __init__(self, messages: dict[int, list[FetchedMessage]]) -> None:
         self.messages = messages
         self.fail_after: int | None = None
+        self.fail_channel: int | None = None  # None: any channel can fail
         self.yielded = 0
+        self.channel_list = [CHANNEL, OUT]
 
     async def channels(self) -> list[ChannelFacts]:
-        return [CHANNEL, OUT]
+        return self.channel_list
 
     async def history(
         self, channel_id: int, *, before: int | None = None, after: int | None = None
@@ -36,7 +38,7 @@ class FakeSource:
         else:
             seq = list(reversed(ordered))
         for fetched in seq:
-            if self.fail_after is not None and self.yielded >= self.fail_after:
+            if self.fail_after is not None and self.yielded >= self.fail_after and self.fail_channel in (None, channel_id):
                 raise RuntimeError("discord went away")
             self.yielded += 1
             yield fetched
@@ -59,11 +61,11 @@ class ReconcilerTest(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self) -> None:
         await self._db.__aexit__(None, None, None)
 
-    def reconciler(self) -> Reconciler:
+    def reconciler(self, scope=None) -> Reconciler:
         async def beat(details: dict) -> None:
             self.beats.append(details)
 
-        return Reconciler(Database(self.url), self.source, make_scope(), gate_open=lambda: self.gate,
+        return Reconciler(Database(self.url), self.source, scope or make_scope(), gate_open=lambda: self.gate,
                           beat=beat, clock=lambda: datetime(2026, 12, 9, tzinfo=UTC))
 
     async def test_backfill_ingests_in_scope_only(self) -> None:
@@ -73,14 +75,38 @@ class ReconcilerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await rows(self.url, "SELECT backfill_complete FROM ingest_cursors"), [(True,)])
         self.assertTrue(self.beats)
 
-    async def test_interrupted_backfill_resumes_without_duplicates(self) -> None:
+    async def test_interrupted_backfill_records_failure_and_resumes(self) -> None:
         self.source.fail_after = 150
-        with self.assertRaises(RuntimeError):
-            await self.reconciler().run_once()
+        summary = await self.reconciler().run_once()
+        self.assertEqual(summary.failed, [100])
+        self.assertEqual(self.beats[-1]["phase"], "done")
+        self.assertEqual(self.beats[-1]["failed"], [100])
         self.assertEqual(await rows(self.url, "SELECT count(*) FROM messages"), [(100,)])
+        self.assertEqual(await rows(self.url, "SELECT backfill_complete FROM ingest_cursors"), [(False,)])
+        self.source.fail_after = None
+        summary = await self.reconciler().run_once()
+        self.assertEqual(summary.failed, [])
+        self.assertEqual(await rows(self.url, "SELECT count(*), min(id), max(id) FROM messages"), [(250, 1, 250)])
+
+    async def test_failing_channel_does_not_stop_the_next(self) -> None:
+        second = ChannelFacts(id=101, name="two", kind="TextChannel", parent_id=None, category_id=1)
+        self.source.channel_list = [CHANNEL, second]
+        self.source.messages[101] = [make_fetched(5000, channel_id=101)]
+        self.source.fail_after, self.source.fail_channel = 0, 100
+        summary = await self.reconciler(make_scope(include=frozenset({100, 101}))).run_once()
+        self.assertEqual(summary.failed, [100])
+        self.assertEqual(await rows(self.url, "SELECT channel_id FROM messages"), [(101,)])
+        self.assertEqual(self.beats[-1]["phase"], "done")
+        self.assertEqual(self.beats[-1]["failed"], [100])
+
+    async def test_resumed_backfill_does_not_mark_verified(self) -> None:
+        self.source.fail_after = 150
+        await self.reconciler().run_once()
         self.source.fail_after = None
         await self.reconciler().run_once()
-        self.assertEqual(await rows(self.url, "SELECT count(*), min(id), max(id) FROM messages"), [(250, 1, 250)])
+        self.assertEqual(await rows(self.url, "SELECT backfill_complete, last_verified_at FROM ingest_cursors"), [(True, None)])
+        await self.reconciler().run_once()  # verify runs next time
+        self.assertEqual(await rows(self.url, "SELECT last_verified_at IS NOT NULL FROM ingest_cursors"), [(True,)])
 
     async def test_catch_up_ingests_new_messages(self) -> None:
         await self.reconciler().run_once()
@@ -114,8 +140,8 @@ class ReconcilerTest(unittest.IsolatedAsyncioTestCase):
         await self.reconciler().run_once()
         self.source.messages[100] = [m for m in self.source.messages[100] if m.facts.id > 100]
         self.source.fail_after = self.source.yielded + 10
-        with self.assertRaises(RuntimeError):
-            await self.reconciler().run_once(force_verify=True)
+        summary = await self.reconciler().run_once(force_verify=True)
+        self.assertEqual(summary.failed, [100])
         self.assertEqual(await rows(self.url, "SELECT count(*) FROM messages WHERE deleted_at IS NOT NULL"), [(0,)])
 
     async def test_live_reaction_after_fetch_time_survives_resync(self) -> None:
