@@ -14,7 +14,8 @@ from panoptibot.ingest import store
 from panoptibot.ingest.discord_adapter import DiscordHistorySource, author_facts
 from panoptibot.ingest.reconciler import Reconciler
 from panoptibot.ops.heartbeat import beat
-from panoptibot.scope.gate import advance_gate
+from panoptibot.scope.gate import GateAction, advance_gate
+from panoptibot.scope.policy import split_message
 
 HEARTBEAT_SECONDS = 60
 RECONCILE_SECONDS = 30 * 60
@@ -80,20 +81,20 @@ class Runtime:
         channel = self.client.get_channel(self.services.scope.announce_channel_id)
         if channel is None:
             channel = await self.client.fetch_channel(self.services.scope.announce_channel_id)
-        await channel.send(text)
-        self.services.wake.set()  # with notice_days = 0 the gate can open on the very next tick
+        for chunk in split_message(text):  # Discord caps a message at 2000 characters
+            await channel.send(chunk)
 
     async def _reconcile_once(self) -> None:
         # The gate and the reconcile fail independently: a notice that cannot be posted
         # must not stop history ingestion.
         try:
             async with self.services.db.connection() as conn:
-                was_open = self.services.gate_open
-                self.services.gate_open = await advance_gate(
+                action = await advance_gate(
                     conn, self.services.scope, now=datetime.now(UTC), post_notice=self._post_notice
                 )
-            if self.services.gate_open and not was_open:
-                self.services.force_verify = True  # content fill
+            self.services.gate_open = action in (GateAction.ENABLE, GateAction.OPEN)
+            if action is GateAction.ENABLE:
+                self.services.force_verify = True  # content fill, once, when the gate opens
         except Exception as exc:
             self._log("gate_failed", exc)
         try:

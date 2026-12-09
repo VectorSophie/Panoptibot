@@ -127,6 +127,12 @@ async def mark_unseen_deleted(
     return cur.rowcount
 
 
+async def mark_channel_deleted(conn: psycopg.AsyncConnection, channel_id: int, *, at: datetime) -> int:
+    """Discord told us the channel or thread was deleted (an explicit event, not an absence), so
+    every message in it is deleted and its content is purged."""
+    return await mark_unseen_deleted(conn, channel_id, [], before_id=2**63 - 1, at=at)
+
+
 async def add_reaction(
     conn: psycopg.AsyncConnection,
     message_id: int,

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
 import json
+import sys
 
 
 @dataclass(slots=True)
@@ -17,10 +18,14 @@ class JsonlLogger:
     def error(self, event_name: str, payload: dict[str, object]) -> None:
         self._recent.append(monotonic())
         record = {"service": self.service_name, "event": event_name, **payload}
+        line = json.dumps(record, default=str)
         target = self.base_dir / "errors" / f"{datetime.now(UTC):%Y-%m-%d}.jsonl"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("ab") as handle:
-            handle.write(json.dumps(record, default=str).encode("utf-8") + b"\n")
+        try:  # called from except blocks and background loops: a full disk must not kill them
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("ab") as handle:
+                handle.write(line.encode("utf-8") + b"\n")
+        except OSError as exc:
+            print(f"log write failed ({exc}): {line}", file=sys.stderr)
 
     def errors_last_hour(self) -> int:
         cutoff = monotonic() - 3600

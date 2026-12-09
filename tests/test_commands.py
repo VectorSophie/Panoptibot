@@ -25,6 +25,7 @@ class HealthFormatTest(unittest.TestCase):
         self.assertIn("#general: 1200 messages, backfill done", text)
         self.assertIn("#art: 40 messages, backfilling", text)
         self.assertIn("gate: wait_notice", text)
+        self.assertIn("backfill: 1/2 channels done", text)
 
     def test_database_down(self) -> None:
         text = format_health(now=NOW, db_ms=None, qdrant_ok=False, beats={}, channels=[], gate="unknown", errors_1h=7)

@@ -42,6 +42,7 @@ def format_health(
         lines.append(f"{service} heartbeat: {_age(now, beats[service][0]) if service in beats else 'never'}")
     lines.append(f"gate: {gate}")
     lines.append(f"errors (1h): {errors_1h}")
+    lines.append(f"backfill: {sum(1 for _, done, _ in channels if done)}/{len(channels)} channels done")
     for name, done, count in channels:
         lines.append(f"#{name}: {count} messages, {'backfill done' if done else 'backfilling'}")
     return "\n".join(lines)

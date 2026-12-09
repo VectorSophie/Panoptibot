@@ -11,6 +11,7 @@ from panoptibot.bot.context import ServiceContainer
 from panoptibot.bot.logger import JsonlLogger
 from panoptibot.bot.runtime import Runtime
 from panoptibot.ingest.reconciler import RunSummary
+from panoptibot.scope.gate import GateAction
 
 
 @asynccontextmanager
@@ -49,7 +50,7 @@ class ReconcileTickTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_channels_counted(self) -> None:
         async def closed(*a, **k):
-            return False
+            return GateAction.WAIT_APPROVAL
 
         with TemporaryDirectory() as logs, mock.patch.object(runtime_module, "advance_gate", closed):
             rt, _ = self.make(logs, RunSummary(failed=[5, 6]))
@@ -57,10 +58,10 @@ class ReconcileTickTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(rt.services.logger.errors_last_hour(), 1)
             self.assertIn("reconcile_channels_failed", next(Path(logs).rglob("*.jsonl")).read_text())
 
-    async def test_notice_tick_wakes_next_tick(self) -> None:
+    async def test_long_notice_is_posted_in_order_in_chunks(self) -> None:
         async def posts(conn, scope, *, now, post_notice):
-            await post_notice("policy")
-            return False
+            await post_notice("\n".join(f"line {i:04d} " + "x" * 90 for i in range(60)))
+            return GateAction.POST_NOTICE
 
         with TemporaryDirectory() as logs, mock.patch.object(runtime_module, "advance_gate", posts):
             rt, _ = self.make(logs)
@@ -71,8 +72,35 @@ class ReconcileTickTest(unittest.IsolatedAsyncioTestCase):
 
             rt.client = NS(get_channel=lambda _id: NS(send=send))
             await rt._reconcile_once()
-            self.assertEqual(sent, ["policy"])
-            self.assertTrue(rt.services.wake.is_set())
+            self.assertGreater(len(sent), 1)
+            self.assertTrue(all(len(c) <= 2000 for c in sent))
+            self.assertEqual("\n".join(sent).count("line "), 60)
+            self.assertLess(sent[0].index("line 0000"), sent[-1].index("line 0059"))
+
+    async def _tick_with(self, action: GateAction, *, was_open: bool) -> tuple[Runtime, FakeReconciler]:
+        async def gate(*a, **k):
+            return action
+
+        with TemporaryDirectory() as logs, mock.patch.object(runtime_module, "advance_gate", gate):
+            rt, rec = self.make(logs)
+            rt.services.gate_open = was_open
+            await rt._reconcile_once()
+            return rt, rec
+
+    async def test_enabling_the_gate_forces_one_verify(self) -> None:
+        rt, rec = await self._tick_with(GateAction.ENABLE, was_open=False)
+        self.assertTrue(rt.services.gate_open)
+        self.assertEqual(rec.calls, [True])
+
+    async def test_restart_with_open_gate_does_not_force_verify(self) -> None:
+        rt, rec = await self._tick_with(GateAction.OPEN, was_open=False)
+        self.assertTrue(rt.services.gate_open)
+        self.assertEqual(rec.calls, [False])
+
+    async def test_revoked_approval_closes_the_gate(self) -> None:
+        rt, rec = await self._tick_with(GateAction.WAIT_APPROVAL, was_open=True)
+        self.assertFalse(rt.services.gate_open)
+        self.assertEqual(rec.calls, [False])
 
 
 if __name__ == "__main__":

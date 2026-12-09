@@ -59,8 +59,9 @@ async def advance_gate(
     *,
     now: datetime,
     post_notice: Callable[[str], Awaitable[None]],
-) -> bool:
-    """Move the gate one step for the current scope version. Returns True when content is allowed."""
+) -> GateAction:
+    """Move the gate one step for the current scope version and return the action taken.
+    Content is allowed when the result is ENABLE or OPEN; ENABLE means it just opened."""
     gate = await load_gate(conn, scope.version)
     action = next_gate_action(
         now=now,
@@ -70,16 +71,17 @@ async def advance_gate(
         content_enabled_at=gate.content_enabled_at,
     )
     if action is GateAction.POST_NOTICE:
-        await post_notice(render_policy(scope))
+        await post_notice(render_policy(scope))  # runtime splits it into messages
         await conn.execute(
             "INSERT INTO scope_state (version, notice_posted_at) VALUES (%s, %s)"
             " ON CONFLICT (version) DO UPDATE SET notice_posted_at = EXCLUDED.notice_posted_at",
             (scope.version, now),
         )
-        return False
+        if scope.notice_days > 0:
+            return action
+        action = GateAction.ENABLE  # zero-day notice: open in this same call
     if action is GateAction.ENABLE:
         await conn.execute(
             "UPDATE scope_state SET content_enabled_at = %s WHERE version = %s", (now, scope.version)
         )
-        return True
-    return action is GateAction.OPEN
+    return action

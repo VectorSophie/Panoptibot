@@ -125,6 +125,16 @@ async def on_reaction_clear(services: ServiceContainer, payload: Any, channel: A
     )
 
 
+async def on_channel_delete(services: ServiceContainer, guild_id: int | None, channel_id: int) -> None:
+    """A deleted channel or thread sends no per-message delete events."""
+    now = datetime.now(UTC)
+    await _guarded(
+        services, "live_channel_delete_failed", channel_id,
+        lambda conn: store.mark_channel_deleted(conn, channel_id, at=now),
+        lambda: _our_guild(services, guild_id),
+    )
+
+
 async def on_member_join(services: ServiceContainer, member: Any) -> None:
     if not _our_guild(services, member.guild.id):
         return

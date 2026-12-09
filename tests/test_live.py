@@ -21,7 +21,7 @@ NOW = datetime(2026, 12, 9, tzinfo=UTC)
 
 def services(db_url: str, logs: Path) -> ServiceContainer:
     settings = Settings(
-        discord_token="", admin_channel_id=1, guild_id=1, database_url=db_url, qdrant_url="",
+        discord_token="", admin_channel_id=1, database_url=db_url, qdrant_url="",
         qdrant_api_key="", scope_path=Path("scope.toml"), server_tz="Asia/Seoul", logs_dir=logs,
         log_retention_days=30, command_rate_limit_count=4, command_rate_limit_window=60,
     )
@@ -96,6 +96,19 @@ class LiveTest(unittest.IsolatedAsyncioTestCase):
                 await live.on_message_delete(svc, NS(guild_id=2, message_id=10), None)
                 rows = await self._q(url, "SELECT id, content_state FROM messages ORDER BY id")
         self.assertEqual(rows, [(i, "deleted") for i in (3, 4, 7, 8, 9)])
+
+    async def test_channel_and_thread_delete_mark_messages_deleted(self) -> None:
+        with TemporaryDirectory() as logs:
+            async with fresh_database() as url:
+                svc = services(url, Path(logs))
+                await live.on_message(svc, message(1))
+                await live.on_message(svc, message(2, channel_id=300))
+                await live.on_channel_delete(svc, 2, 100)  # another guild: ignored
+                rows = await self._q(url, "SELECT id, content_state FROM messages ORDER BY id")
+                self.assertEqual(rows, [(1, "stored")])
+                await live.on_channel_delete(svc, 1, 100)
+                rows = await self._q(url, "SELECT id, content_state FROM messages ORDER BY id")
+        self.assertEqual(rows, [(1, "deleted")])
 
     async def test_reaction_add_and_remove(self) -> None:
         channel = message(1).channel
