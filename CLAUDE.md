@@ -1,7 +1,7 @@
 # CLAUDE.md
 
-Panoptibot: a self-hosted cultural observatory and collective memory for one Discord server. 2.0 is in progress
-on `panoptibot-2/foundation`. The v1 code has been retired on this branch (it remains in `master` history), and the 2.0 foundation is being built task by task.
+Panoptibot: a self-hosted cultural observatory and collective memory for one Discord server. 2.0 foundation is implemented
+on `panoptibot-2/foundation` but not yet deployed. The v1 code has been retired on this branch (it remains in `master` history).
 
 - Map: [docs/architecture.md](docs/architecture.md). State and history: [README](README.md#status),
   [docs/DEVLOG.md](docs/DEVLOG.md). Docs index: [docs/README.md](docs/README.md).
@@ -12,9 +12,13 @@ on `panoptibot-2/foundation`. The v1 code has been retired on this branch (it re
 
 ```bash
 uv sync
-uv run panoptibot            # the bot
-uv run panoptibot-doctor     # preflight checks
-dev/check.sh                 # tests, compile, entry points, build, doc links: run before every commit
+docker compose up -d postgres qdrant
+uv run panoptibot-init-db          # migrations + panoptibot_ml role (needs ML_DB_PASSWORD)
+uv run panoptibot-doctor           # logs dir, scope.toml, database
+uv run panoptibot                  # the bot
+uv run panoptibot-watchdog         # runs on the GPU host, not the bot host
+export TEST_DATABASE_URL=postgresql://panoptibot_app:<pw>@127.0.0.1:5432/postgres
+dev/check.sh                       # tests, compile, entry points, build, doc links: run before every commit
 ```
 
 ## Rules
@@ -31,3 +35,9 @@ dev/check.sh                 # tests, compile, entry points, build, doc links: r
 - New slash command: `panoptibot/commands/x.py` with `register(tree, services)`, registered in `bot/main.py`,
   gated with `enforce_command_access` (admin) or `enforce_user_command_access` (member).
 - The bot needs the Message Content and Server Members privileged intents.
+- Anything downstream (analysis, training, indexing) reads ONLY `v_messages`, `v_reactions`, `v_members`. Never
+  read raw tables for content.
+- `content`/`raw` must be NULL unless `content_state='stored'` (DB CHECK enforces it).
+- Backfilled reactions have `reacted_at = NULL`; never derive time-based labels from them.
+- The bot must never crash on a missing dependency: log, degrade, retry.
+- Deployment steps are in [docs/deploy.md](docs/deploy.md). The real scope is the gitignored `scope.local.toml`.

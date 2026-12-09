@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
+import contextlib
+import io
 import tempfile
 import unittest
 
@@ -71,7 +73,10 @@ class StateTest(unittest.TestCase):
 
     def test_corrupt_file_loads_as_empty(self) -> None:
         self.path.write_text("{not json")
-        self.assertEqual(script.load_state(self.path), set())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(script.load_state(self.path), set())
+        self.assertIn("unreadable", out.getvalue())
 
     def test_missing_file_loads_as_empty(self) -> None:
         self.assertEqual(script.load_state(self.path), set())

@@ -40,21 +40,23 @@ members have had a notice period, and no message content is sent to outside APIs
 
 ## Status
 
-Panoptibot is between versions. Nothing below the first row is running yet.
+Panoptibot is between versions. The 2.0 foundation is implemented and tested but not deployed yet.
 
 | Part | State |
 |---|---|
 | v1 (`master`): Neo4j activity graph, admin analytics commands, Copycat away-replies, CatBoost ranker for `/summary` | Retired on this branch (still on `master`). It has been down since 2026-08-27, when Neo4j stopped and the bot crashed on start. |
-| 2.0 spec 1, Foundation: Postgres + Qdrant, lossless ingestion, privacy gate, watchdog | [Designed](docs/superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md) and [planned](docs/superpowers/plans/2026-12-09-panoptibot-2-foundation.md). Implemented so far: Postgres and Qdrant in Docker Compose, database access, the core schema, the scope policy and content gate, the ingestion store, reconciler and live handlers, the bot's background loops (heartbeat every minute, gate and history reconcile every 30 minutes), and the slash commands `/health` (admins, admin channel), `/privacy show | optout | optin` and `/help`. The watchdog (for the GPU host) and the nightly `pg_dump` backup script exist as code with systemd units under `deploy/`, not yet deployed; the rest is not implemented. |
+| 2.0 spec 1, Foundation: Postgres + Qdrant, lossless ingestion, privacy gate, watchdog | [Designed](docs/superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md) and [planned](docs/superpowers/plans/2026-12-09-panoptibot-2-foundation.md). Implemented: Postgres and Qdrant in Docker Compose, the schema and filtered views, the scope policy and content gate, the ingestion store, reconciler and live handlers, heartbeat and background loops, `/health`, `/privacy` and `/help`, the watchdog and nightly backups, and a doctor that checks the logs directory, scope and database. 82 tests pass against a real Postgres and the Docker image builds. Not deployed: the [runbook](docs/deploy.md) is written but has not been run, and the failure drill has not been performed. |
 | 2.0 spec 2, Analysis core: episodes, lore evolution, chronicle, culture atlas, model program | Direction decided ([spec 1, section 11](docs/superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md#11-carried-into-spec-2-decided-2026-12-09-binding-input)). Not specified. |
 | 2.0 spec 3, Public surface: The Weekly Observer, recall, time capsule | Planned. Not specified. |
+
+Commands: `/privacy show | optout | optin` (everyone), `/health` (admins, in the admin channel), `/help`.
 
 There are no screenshots or example output here yet. v1 replied privately to admins and is down, and 2.0 has
 no data. Real output will be added once the foundation is running, never mockups.
 
 ## How it works
 
-The 2.0 foundation, as designed:
+The 2.0 foundation:
 
 ```mermaid
 flowchart LR
@@ -76,26 +78,18 @@ through history to fill whatever was missed while the bot was down. All later an
 
 ## Run it
 
-The v1 code is gone from this branch. The 2.0 foundation is being built task by task (see the plan), and the
-bot currently starts with only `/help`. The 2.0 runbook arrives in the plan's last task (task 11).
-
 ```bash
 uv sync
-uv run panoptibot-doctor        # preflight checks
-dev/check.sh                    # tests, compile, entry points, build, doc links
-```
-
-Postgres and Qdrant run from Compose (set `POSTGRES_PASSWORD` and `QDRANT_API_KEY` in `.env`, see `.env.example`):
-
-```bash
+cp .env.example .env
 docker compose up -d postgres qdrant
-uv run panoptibot-init-db       # apply migrations; also creates the read-only ML role if ML_DB_PASSWORD is set
+uv run panoptibot-init-db
+uv run panoptibot-doctor
+uv run panoptibot
+dev/check.sh        # set TEST_DATABASE_URL to run the database tests too
 ```
 
-To run the database tests, export `TEST_DATABASE_URL` pointing at the `postgres` maintenance database on that
-server; without it they are skipped.
-
-The bot needs the Message Content and Server Members privileged intents, and `DATABASE_URL` must be set.
+The bot needs the Message Content and Server Members privileged intents. For production, see the
+[deployment runbook](docs/deploy.md).
 
 ## Privacy
 
