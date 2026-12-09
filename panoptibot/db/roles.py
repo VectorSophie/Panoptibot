@@ -16,6 +16,7 @@ async def ensure_ml_role(conn: psycopg.AsyncConnection, password: str) -> None:
     ).fetchone()
     if exists is None:
         await conn.execute(sql.SQL("CREATE ROLE {} LOGIN").format(role))
+    # Note: ALTER ROLE ... PASSWORD may appear in server statement logs if statement logging is on.
     await conn.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(role, sql.Literal(password)))
     await conn.execute(
         sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(sql.Identifier(conn.info.dbname), role)
