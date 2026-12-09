@@ -14,7 +14,6 @@ RECENT_WINDOW_DAYS = 7
 class Settings:
     discord_token: str
     admin_channel_id: int
-    guild_id: int | None
     database_url: str
     qdrant_url: str
     qdrant_api_key: str
@@ -43,7 +42,6 @@ def load_settings(*, require_discord: bool = True) -> Settings:
         admin_channel_id=int(_required("ADMIN_CHANNEL_ID"))
         if require_discord
         else int(os.getenv("ADMIN_CHANNEL_ID") or 0),
-        guild_id=int(os.getenv("GUILD_ID") or 0) or None,
         database_url=_required("DATABASE_URL"),
         qdrant_url=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"),
         qdrant_api_key=os.getenv("QDRANT_API_KEY", ""),

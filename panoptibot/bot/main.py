@@ -59,11 +59,7 @@ class PanoptibotClient(discord.Client):
         await super().close()
 
     async def _sync_commands(self) -> None:
-        guild_id = self.services.settings.guild_id
-        if guild_id is None:
-            await self.tree.sync()
-            return
-        guild = discord.Object(id=guild_id)
+        guild = discord.Object(id=self.services.scope.guild_id)
         existing = list(self.tree.get_commands())
         self.tree.clear_commands(guild=None)
         await self.tree.sync()
@@ -98,6 +94,12 @@ class PanoptibotClient(discord.Client):
         await live.on_reaction_clear(
             self.services, payload, self.get_channel(payload.channel_id), str(payload.emoji)
         )
+
+    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel) -> None:
+        await live.on_channel_delete(self.services, channel.guild.id, channel.id)
+
+    async def on_raw_thread_delete(self, payload: discord.RawThreadDeleteEvent) -> None:
+        await live.on_channel_delete(self.services, payload.guild_id, payload.thread_id)
 
     async def on_member_join(self, member: discord.Member) -> None:
         await live.on_member_join(self.services, member)

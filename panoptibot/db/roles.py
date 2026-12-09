@@ -7,12 +7,12 @@ ML_ROLE = "panoptibot_ml"
 ML_READABLE = ("v_messages", "v_reactions", "v_members", "heartbeat")
 
 
-async def ensure_ml_role(conn: psycopg.AsyncConnection, password: str) -> None:
+async def ensure_ml_role(conn: psycopg.AsyncConnection, password: str, *, role: str = ML_ROLE) -> None:
     """Create or refresh the read-only role the GPU host uses. Views run with owner rights,
     so SELECT on the views does not expose the underlying tables."""
-    role = sql.Identifier(ML_ROLE)
+    name, role = role, sql.Identifier(role)
     exists = await (
-        await conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (ML_ROLE,))
+        await conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (name,))
     ).fetchone()
     if exists is None:
         await conn.execute(sql.SQL("CREATE ROLE {} LOGIN").format(role))

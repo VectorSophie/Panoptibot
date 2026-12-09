@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, AsyncIterator
+import logging
 
 import discord
 
@@ -12,6 +13,8 @@ from panoptibot.ingest.facts import (
     MessageFacts,
 )
 from panoptibot.scope.policy import Scope
+
+log = logging.getLogger(__name__)
 
 
 def channel_facts(channel: Any) -> ChannelFacts:
@@ -91,8 +94,11 @@ class DiscordHistorySource:
                 found.append(channel_facts(channel))
             if isinstance(channel, (discord.TextChannel, discord.ForumChannel)):
                 threads = list(channel.threads)
-                async for thread in channel.archived_threads(limit=None):
-                    threads.append(thread)
+                try:
+                    async for thread in channel.archived_threads(limit=None):
+                        threads.append(thread)
+                except discord.HTTPException as exc:  # e.g. no Read Message History: skip its archive only
+                    log.warning("archived threads unavailable for channel %s: %s", channel_id, exc)
                 found.extend(channel_facts(thread) for thread in threads)
         return found
 

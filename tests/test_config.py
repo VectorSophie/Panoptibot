@@ -22,7 +22,6 @@ class ConfigTest(unittest.TestCase):
                 settings = load_settings()
 
             self.assertEqual(settings.admin_channel_id, 42)
-            self.assertIsNone(settings.guild_id)
             self.assertEqual(settings.server_tz, "Asia/Seoul")
             self.assertEqual(settings.qdrant_url, "http://127.0.0.1:6333")
             self.assertTrue((Path(temp_dir) / "logs" / "errors").is_dir())

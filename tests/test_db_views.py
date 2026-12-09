@@ -3,8 +3,13 @@ import unittest
 import psycopg
 from psycopg.conninfo import make_conninfo
 
-from dbtest import fresh_database, requires_db
-from panoptibot.db.roles import ML_ROLE, ensure_ml_role
+from dbtest import TEST_URL, fresh_database, requires_db
+from contextlib import asynccontextmanager
+from uuid import uuid4
+
+from psycopg import sql
+
+from panoptibot.db.roles import ensure_ml_role
 
 SEED = """
 INSERT INTO channels (id, name, kind, in_scope) VALUES (1, 'general', 'TextChannel', true),
@@ -31,6 +36,17 @@ RAW_TABLES = (
 )
 
 
+@asynccontextmanager
+async def test_role():
+    """A per-run ML role name. Tests never touch the real `panoptibot_ml`, which is cluster-wide."""
+    name = f"pb_test_ml_{uuid4().hex[:12]}"
+    try:
+        yield name
+    finally:
+        async with await psycopg.AsyncConnection.connect(TEST_URL, autocommit=True) as admin:
+            await admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(name)))
+
+
 @requires_db
 class ViewsTest(unittest.IsolatedAsyncioTestCase):
     async def test_views_filter_scope_optout_deleted_pending_and_bots(self) -> None:
@@ -47,12 +63,12 @@ class ViewsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(members, [(10,)])
 
     async def test_ml_role_reads_only_filtered_rows_and_no_tables(self) -> None:
-        async with fresh_database() as url:
+        async with test_role() as role, fresh_database() as url:
             async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
                 await conn.execute(SEED)
-                await ensure_ml_role(conn, "test-ml-password")
-                await ensure_ml_role(conn, "test-ml-password")  # idempotent
-            ml_url = make_conninfo(url, user=ML_ROLE, password="test-ml-password")
+                await ensure_ml_role(conn, "test-ml-password", role=role)
+                await ensure_ml_role(conn, "test-ml-password", role=role)  # idempotent
+            ml_url = make_conninfo(url, user=role, password="test-ml-password")
             async with await psycopg.AsyncConnection.connect(ml_url, autocommit=True) as ml:
                 await ml.execute("SELECT * FROM heartbeat")
                 messages = await (await ml.execute("SELECT id, content FROM v_messages")).fetchall()
@@ -70,11 +86,11 @@ class ViewsTest(unittest.IsolatedAsyncioTestCase):
     async def test_caller_predicates_never_see_filtered_rows(self) -> None:
         # Without security_barrier the planner may push this cast below the view's filters
         # and the error would echo an excluded row's content.
-        async with fresh_database() as url:
+        async with test_role() as role, fresh_database() as url:
             async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
                 await conn.execute(SEED)
-                await ensure_ml_role(conn, "test-ml-password")
-            ml_url = make_conninfo(url, user=ML_ROLE, password="test-ml-password")
+                await ensure_ml_role(conn, "test-ml-password", role=role)
+            ml_url = make_conninfo(url, user=role, password="test-ml-password")
             async with await psycopg.AsyncConnection.connect(ml_url, autocommit=True) as ml:
                 rows = await (
                     await ml.execute("SELECT id FROM v_messages WHERE content::int = 1")

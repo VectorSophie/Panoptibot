@@ -23,21 +23,28 @@ class Scope:
     publish_model_weights: bool
 
 
+def _flag(table: dict, key: str, default: bool) -> bool:
+    value = table.get(key, default)
+    if not isinstance(value, bool):  # bool("false") is True: never coerce a safety flag
+        raise ScopeError(f"{key} must be true or false (a real boolean, not a string)")
+    return value
+
+
 def load_scope(path: Path) -> Scope:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     channels = data.get("channels", {})
     processing = data.get("processing", {})
     scope = Scope(
         version=int(data["version"]),
-        approved=bool(data.get("approved", False)),
+        approved=_flag(data, "approved", False),
         guild_id=int(data.get("guild_id", 0)),
         announce_channel_id=int(data.get("announce_channel_id", 0)),
         notice_days=int(data.get("notice_days", 7)),
         include=frozenset(int(x) for x in channels.get("include", [])),
         exclude_categories=frozenset(int(x) for x in channels.get("exclude_categories", [])),
         locations=tuple(str(x) for x in processing.get("locations", [])),
-        external_apis=bool(processing.get("external_apis", False)),
-        publish_model_weights=bool(processing.get("publish_model_weights", False)),
+        external_apis=_flag(processing, "external_apis", False),
+        publish_model_weights=_flag(processing, "publish_model_weights", False),
     )
     if scope.external_apis or scope.publish_model_weights:
         raise ScopeError("external_apis and publish_model_weights must stay false (spec 1 §7.2)")
@@ -73,7 +80,7 @@ def render_policy(scope: Scope) -> str:
     channels = ", ".join(f"<#{cid}>" for cid in sorted(scope.include)) or "none yet"
     return "\n".join(
         [
-            f"**Panoptibot data scope — v{scope.version}**",
+            f"**Panoptibot data scope, v{scope.version}**",
             "Panoptibot is this server's cultural observatory and memory. This is exactly what it does with messages.",
             "",
             "**Collected:** messages, edits, deletions, reactions, replies, mentions, attachment info "
@@ -81,7 +88,7 @@ def render_policy(scope: Scope) -> str:
             f"**Only in:** {channels} (and their threads).",
             "**Never collected:** DMs, voice, online status, other channels, bots' message text, "
             "or the text of anyone who opts out.",
-            f"**Processed on:** {', '.join(scope.locations)} — our own machines, over Tailscale. "
+            f"**Processed on:** {', '.join(scope.locations)}: our own machines, over Tailscale. "
             "No outside AI services.",
             "**Models:** trained privately on in-scope messages; weights are never published. Deleted "
             "messages and opted-out members are dropped from the next retrain (already-trained weights "
@@ -93,3 +100,20 @@ def render_policy(scope: Scope) -> str:
             f"Text collection starts {notice}.",
         ]
     )
+
+
+def split_message(text: str, limit: int = 2000) -> list[str]:
+    """Split text into chunks of at most `limit` characters (Discord's message cap). Breaks at a
+    newline, or inside an over-long line at ", ", and only hard-cuts a piece with neither."""
+    chunks: list[str] = []
+    while len(text) > limit:
+        window = text[: limit + 1]
+        cut = window.rfind("\n")
+        if cut <= 0:
+            comma = window[:limit].rfind(", ")
+            cut = comma + 1 if comma > 0 else limit  # keep the comma on the left chunk
+        chunks.append(text[:cut])
+        text = text[cut:].lstrip("\n ")
+    if text:
+        chunks.append(text)
+    return chunks

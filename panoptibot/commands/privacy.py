@@ -10,7 +10,7 @@ from panoptibot.bot.context import ServiceContainer
 from panoptibot.bot.security import enforce_user_command_access
 from panoptibot.ingest import store
 from panoptibot.ingest.discord_adapter import author_facts
-from panoptibot.scope.policy import render_policy
+from panoptibot.scope.policy import render_policy, split_message
 
 DB_DOWN = "Panoptibot's database is unavailable right now. Please try again later."
 
@@ -75,7 +75,8 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
             status = opt_status_line(row[0] if row else None)
         except Exception as exc:
             _log_db_error(services, "privacy_show_failed", exc)
-        await interaction.followup.send(f"{render_policy(services.scope)}\n\n{status}", ephemeral=True)
+        for chunk in split_message(f"{render_policy(services.scope)}\n\n{status}"):
+            await interaction.followup.send(chunk, ephemeral=True)
 
     @group.command(name="optout", description="Stop collection and purge the text of your messages.")
     async def optout(interaction: discord.Interaction) -> None:
