@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import traceback
 import urllib.request
 from datetime import UTC, datetime
 from typing import Any
@@ -70,25 +71,34 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
         channels: list[tuple[str, bool, int]] = []
         gate = "unknown"
         if db_ms is not None:
-            async with services.db.connection() as conn:
-                beats = await read_beats(conn)
-                channels = [
-                    (name, done, int(count))
-                    for name, done, count in await (
-                        await conn.execute(
-                            "SELECT c.name, ic.backfill_complete,"
-                            " (SELECT count(*) FROM messages m WHERE m.channel_id = c.id)"
-                            " FROM ingest_cursors ic JOIN channels c ON c.id = ic.channel_id ORDER BY c.name"
-                        )
-                    ).fetchall()
-                ]
-                row = await load_gate(conn, services.scope.version)
-                gate = next_gate_action(
-                    now=now, approved=services.scope.approved, notice_days=services.scope.notice_days,
-                    notice_posted_at=row.notice_posted_at, content_enabled_at=row.content_enabled_at,
-                ).value
+            try:
+                async with services.db.connection() as conn:
+                    beats = await read_beats(conn)
+                    channels = [
+                        (name, done, int(count))
+                        for name, done, count in await (
+                            await conn.execute(
+                                "SELECT c.name, ic.backfill_complete,"
+                                " (SELECT count(*) FROM messages m WHERE m.channel_id = c.id)"
+                                " FROM ingest_cursors ic JOIN channels c ON c.id = ic.channel_id ORDER BY c.name"
+                            )
+                        ).fetchall()
+                    ]
+                    row = await load_gate(conn, services.scope.version)
+                    gate = next_gate_action(
+                        now=now, approved=services.scope.approved, notice_days=services.scope.notice_days,
+                        notice_posted_at=row.notice_posted_at, content_enabled_at=row.content_enabled_at,
+                    ).value
+            except Exception as exc:
+                services.logger.error(
+                    "health_db_failed",
+                    {"timestamp": now.isoformat(), "error": str(exc), "traceback": traceback.format_exc()},
+                )
+                db_ms, beats, channels, gate = None, {}, [], "unknown"
         text = format_health(
             now=now, db_ms=db_ms, qdrant_ok=qdrant_ok, beats=beats, channels=channels,
             gate=gate, errors_1h=services.logger.errors_last_hour(),
         )
-        await interaction.followup.send(f"```\n{text[:1900]}\n```", ephemeral=True)
+        if len(text) > 1900:
+            text = text[:1900].rsplit("\n", 1)[0] + "\n(truncated)"
+        await interaction.followup.send(f"```\n{text}\n```", ephemeral=True)
