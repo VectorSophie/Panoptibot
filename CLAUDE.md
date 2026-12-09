@@ -19,6 +19,7 @@ uv run panoptibot                  # the bot
 uv run panoptibot-watchdog         # runs on the GPU host, not the bot host
 export TEST_DATABASE_URL=postgresql://panoptibot_app:<pw>@127.0.0.1:5432/postgres
 dev/check.sh                       # tests, compile, entry points, build, doc links: run before every commit
+# TEST_DATABASE_URL must point at a dev or scratch Postgres, never the production database
 ```
 
 ## Rules

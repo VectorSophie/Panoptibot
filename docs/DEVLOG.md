@@ -100,7 +100,7 @@ the notice); negative values are rejected. Nothing calls the gate yet.
 Plan task 8. The bot now runs in the background: a heartbeat row every 60 s (latency, gate state, errors in the last
 hour), a gate and reconcile loop every 30 min and a daily log cleanup. The gate step and the reconcile step fail
 independently, so a notice that cannot be posted does not stop history ingestion. Failed channels are logged as one
-error event per run. Posting the notice wakes the loop at once, so `notice_days = 0` opens the gate on the next tick.
+error event per run. With `notice_days = 0` the gate opens in the same pass that posts the notice (changed in the final review fixes, see the 2026-12-09 entry below).
 
 ## 2026-12-09, /health, /privacy and /help
 
@@ -124,7 +124,7 @@ that are not committed. Nothing is installed or deployed yet.
 Plan tasks 5 to 7 and 11. Built: the ingest store
 (messages, reactions, members, channels, cursors), the reconciler (resumable backfill, catch-up, verify, content fill),
 the live Discord handlers, a doctor that checks the logs directory, the scope file and the database, the Docker image
-and the deployment runbook in `docs/deploy.md`. All 82 tests pass against a real Postgres. Nothing is deployed and the
+and the deployment runbook in `docs/deploy.md`. All 97 tests pass against a real Postgres. Nothing is deployed and the
 failure drill has not been run; the runbook describes both.
 
 What changed from the spec and plan during review:
@@ -141,3 +141,25 @@ What changed from the spec and plan during review:
 - `/health` shows done or backfilling per channel, not a percentage, because Discord gives no totals.
 - The deployed scope lives in the gitignored `scope.local.toml`, selected with `SCOPE_FILE` in `.env`. The committed
   `scope.toml` stays a template.
+
+## 2026-12-09, Final review fixes
+
+Behaviour changes after the whole-branch review:
+
+- Long messages are split. The policy notice for the deployed scope is far over Discord's 2000 character limit, so
+  the notice and `/privacy show` now go out as several messages, broken at newlines.
+- The gate opens in one call when `notice_days = 0`, and a verify of all history is forced only when the gate
+  opens, not at every restart.
+- `approved = "false"` (a string) used to open the gate. Scope flags must now be real booleans or the scope is
+  rejected.
+- A channel the bot cannot list archived threads for no longer stops ingestion of all channels.
+- Deleting a channel or thread now marks its messages deleted and purges their content. It is an explicit Discord
+  event, so it is not an inference from absence.
+- The test suite uses a per-run ML role and no longer touches `panoptibot_ml`.
+- Log writes that fail (disk full) go to stderr instead of killing a background loop.
+- `/health` has a `backfill: X/Y channels done` summary line.
+- Commands are registered in the guild from the scope file; `GUILD_ID` in `.env` is gone.
+- The runbook says to stop the dev stack and set `COMPOSE_PROJECT_NAME`, and has a restore procedure.
+
+Known follow-up for spec 2: strip opted-out members' IDs from `v_messages.mention_ids` and `reply_to_id`.
+
