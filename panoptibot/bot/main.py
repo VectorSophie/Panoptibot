@@ -58,10 +58,10 @@ class PanoptibotClient(discord.Client):
         await live.on_message_edit(self.services, payload)
 
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
-        await live.on_message_delete(self.services, payload)
+        await live.on_message_delete(self.services, payload, self.get_channel(payload.channel_id))
 
     async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
-        await live.on_bulk_delete(self.services, payload)
+        await live.on_bulk_delete(self.services, payload, self.get_channel(payload.channel_id))
 
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
         await live.on_reaction_add(self.services, payload, self.get_channel(payload.channel_id))
