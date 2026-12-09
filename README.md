@@ -1,6 +1,6 @@
 # Panoptibot
 
-![Panoptibot Logo](public/logo.png)
+![Panoptibot Logo](assets/brand/logo.png)
 
 Panoptibot is a self-hosted Discord analytics, culture analysis, and recommendation bot built for small communities. It focuses on deterministic local execution, JSONL event logging, Neo4j graph modeling, and classical machine-learning ranking with `CatBoostRanker`.
 

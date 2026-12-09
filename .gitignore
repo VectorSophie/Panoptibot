@@ -16,3 +16,10 @@ models/
 .DS_Store
 .idea/
 .vscode/
+
+# generated artifacts and runtime state (never versioned)
+catboost_info/
+backups/
+bonds/
+copycat/
+.claude/
