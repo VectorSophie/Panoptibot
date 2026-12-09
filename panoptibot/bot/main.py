@@ -8,6 +8,9 @@ from panoptibot.bot.context import ServiceContainer
 from panoptibot.bot.logger import JsonlLogger
 from panoptibot.bot.rate_limit import SlidingWindowRateLimiter
 from panoptibot.commands import help as help_command
+from panoptibot.db.database import Database
+from panoptibot.ingest import live
+from panoptibot.scope.policy import load_scope
 
 
 class PanoptibotClient(discord.Client):
@@ -25,6 +28,8 @@ class PanoptibotClient(discord.Client):
                 limit=settings.command_rate_limit_count,
                 window_seconds=settings.command_rate_limit_window,
             ),
+            db=Database(settings.database_url),
+            scope=load_scope(settings.scope_path),
         )
 
     async def setup_hook(self) -> None:
@@ -44,6 +49,42 @@ class PanoptibotClient(discord.Client):
             self.tree.add_command(command)
         self.tree.copy_global_to(guild=guild)
         await self.tree.sync(guild=guild)
+
+    # --- live ingestion -------------------------------------------------
+    async def on_message(self, message: discord.Message) -> None:
+        await live.on_message(self.services, message)
+
+    async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
+        await live.on_message_edit(self.services, payload)
+
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
+        await live.on_message_delete(self.services, payload)
+
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
+        await live.on_bulk_delete(self.services, payload)
+
+    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
+        await live.on_reaction_add(self.services, payload, self.get_channel(payload.channel_id))
+
+    async def on_raw_reaction_remove(self, payload: discord.RawReactionActionEvent) -> None:
+        await live.on_reaction_remove(self.services, payload, self.get_channel(payload.channel_id))
+
+    async def on_raw_reaction_clear(self, payload: discord.RawReactionClearEvent) -> None:
+        await live.on_reaction_clear(self.services, payload, self.get_channel(payload.channel_id), None)
+
+    async def on_raw_reaction_clear_emoji(self, payload: discord.RawReactionClearEmojiEvent) -> None:
+        await live.on_reaction_clear(
+            self.services, payload, self.get_channel(payload.channel_id), str(payload.emoji)
+        )
+
+    async def on_member_join(self, member: discord.Member) -> None:
+        await live.on_member_join(self.services, member)
+
+    async def on_member_update(self, before: discord.Member, after: discord.Member) -> None:
+        await live.on_member_update(self.services, after)
+
+    async def on_raw_member_remove(self, payload: discord.RawMemberRemoveEvent) -> None:
+        await live.on_member_remove(self.services, payload)
 
 
 def run() -> None:
