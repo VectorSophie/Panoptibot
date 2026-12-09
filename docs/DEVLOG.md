@@ -71,3 +71,11 @@ Dropped the Neo4j, CatBoost, matplotlib, Pillow, orjson and networkx dependencie
 `experiments` dependency group). Rewrote the config, logger, context, main and doctor to a skeleton that reads
 Postgres and Qdrant settings and serves `/help`; the database, ingestion and privacy gate follow in later tasks.
 `docker-compose.yml` and the `Dockerfile` still describe v1 and are replaced later in the plan.
+
+## 2026-12-09, Postgres, Qdrant and the core schema
+
+Plan task 2. `docker-compose.yml` now runs Postgres 17 and Qdrant (both bound to localhost, with the Qdrant API
+key required) plus the bot service, replacing the v1 Neo4j file. Added `panoptibot/db/` with a `Database` class
+(one short-lived psycopg connection per operation, `ping`), a small migration runner and `001_core.sql` with the
+channel, member, message, reaction, cursor, heartbeat and scope tables. A check constraint forbids message
+content unless its state is `stored`. The bot does not use the database yet.

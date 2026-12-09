@@ -45,7 +45,7 @@ Panoptibot is between versions. Nothing below the first row is running yet.
 | Part | State |
 |---|---|
 | v1 (`master`): Neo4j activity graph, admin analytics commands, Copycat away-replies, CatBoost ranker for `/summary` | Retired on this branch (still on `master`). It has been down since 2026-08-27, when Neo4j stopped and the bot crashed on start. |
-| 2.0 spec 1, Foundation: Postgres + Qdrant, lossless ingestion, privacy gate, watchdog | [Designed](docs/superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md) and [planned](docs/superpowers/plans/2026-12-09-panoptibot-2-foundation.md). Not implemented. |
+| 2.0 spec 1, Foundation: Postgres + Qdrant, lossless ingestion, privacy gate, watchdog | [Designed](docs/superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md) and [planned](docs/superpowers/plans/2026-12-09-panoptibot-2-foundation.md). Implemented so far: Postgres and Qdrant in Docker Compose, database access and the core schema. The rest is not implemented. |
 | 2.0 spec 2, Analysis core: episodes, lore evolution, chronicle, culture atlas, model program | Direction decided ([spec 1, section 11](docs/superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md#11-carried-into-spec-2-decided-2026-12-09-binding-input)). Not specified. |
 | 2.0 spec 3, Public surface: The Weekly Observer, recall, time capsule | Planned. Not specified. |
 
@@ -84,6 +84,15 @@ uv sync
 uv run panoptibot-doctor        # preflight checks
 dev/check.sh                    # tests, compile, entry points, build, doc links
 ```
+
+Postgres and Qdrant run from Compose (set `POSTGRES_PASSWORD` and `QDRANT_API_KEY` in `.env`, see `.env.example`):
+
+```bash
+docker compose up -d postgres qdrant
+```
+
+To run the database tests, export `TEST_DATABASE_URL` pointing at the `postgres` maintenance database on that
+server; without it they are skipped.
 
 The bot needs the Message Content and Server Members privileged intents, and `DATABASE_URL` must be set.
 
