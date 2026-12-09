@@ -1,37 +1,46 @@
 services:
-  neo4j:
-    image: neo4j:5-community
+  postgres:
+    image: postgres:17
     restart: unless-stopped
     environment:
-      NEO4J_AUTH: "${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-replace-me}"
+      POSTGRES_USER: panoptibot_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: panoptibot
     ports:
-      - "127.0.0.1:7474:7474"
-      - "127.0.0.1:7687:7687"
+      - "127.0.0.1:5432:5432"
     volumes:
-      - neo4j-data:/data
-      - neo4j-logs:/logs
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U panoptibot_app -d panoptibot"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.2
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?set QDRANT_API_KEY in .env}
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
 
   panoptibot:
     build: .
     restart: unless-stopped
-    depends_on:
-      - neo4j
-    env_file:
-      - .env
+    env_file: .env
     environment:
-      NEO4J_URI: "bolt://neo4j:7687"
-      PANOPTIBOT_HOME: "/data"
-      LOGS_DIR: "/data/logs"
-      MODELS_DIR: "/data/models"
-      COPYCAT_DIR: "/data/copycat"
-      BONDS_DIR: "/data/bonds"
-      LM_STUDIO_BASE_URL: "${LM_STUDIO_BASE_URL:-http://host.docker.internal:1234}"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      DATABASE_URL: postgresql://panoptibot_app:${POSTGRES_PASSWORD}@postgres:5432/panoptibot
+      QDRANT_URL: http://qdrant:6333
+      PANOPTIBOT_HOME: /data
+      LOGS_DIR: /data/logs
+      SCOPE_PATH: /app/scope.toml
     volumes:
       - panoptibot-data:/data
+      - ${SCOPE_FILE:-./scope.toml}:/app/scope.toml:ro
 
 volumes:
-  neo4j-data:
-  neo4j-logs:
+  pg-data:
+  qdrant-data:
   panoptibot-data:
