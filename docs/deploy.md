@@ -29,7 +29,7 @@ sudo rm -f /etc/systemd/system/panoptibot.service /etc/systemd/system/panoptibot
 sudo systemctl daemon-reload
 sudo systemctl disable --now neo4j || true        # v1 graph DB; data left in /var/lib/neo4j
 sudo mv /opt/panoptibot /opt/panoptibot-v1   # keep until spec 1 is verified
-sudo git clone -b panoptibot-2/foundation <path-to-your-checkout> /opt/panoptibot
+sudo git clone <repo-url> /opt/panoptibot             # master
 sudo chown -R <user>: /opt/panoptibot
 ```
 
