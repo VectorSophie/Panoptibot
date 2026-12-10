@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Panoptibot: a self-hosted cultural observatory and collective memory for one Discord server. 2.0 foundation is implemented
-on `master` but not yet deployed. The v1 code has been retired (it remains in git history).
+on `master` and deployed on the bot host (2026-12-10); watchdog and backups on the GPU host are still to do. The v1 code has been retired (it remains in git history).
 
 - Map: [docs/architecture.md](docs/architecture.md). State and history: [README](README.md#status),
   [docs/DEVLOG.md](docs/DEVLOG.md). Docs index: [docs/README.md](docs/README.md).

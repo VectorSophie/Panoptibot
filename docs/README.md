@@ -10,7 +10,7 @@
 - [Architecture](architecture.md): repository layout, the 2.0 foundation.
 - Specs, one per stage of 2.0 ([all specs and plans](superpowers/)):
   1. Foundation: [spec](superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md),
-     [plan](superpowers/plans/2026-12-09-panoptibot-2-foundation.md). Implemented and tested, not yet deployed.
+     [plan](superpowers/plans/2026-12-09-panoptibot-2-foundation.md). Implemented, tested, and deployed on the bot host (2026-12-10).
   2. Analysis core: episodes, lore evolution, chronicle, culture atlas, the model program. Not written; its
      starting decisions are in [spec 1, section 11](superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md#11-carried-into-spec-2-decided-2026-12-09-binding-input).
   3. Public surface: The Weekly Observer, recall, time capsule. Not written.

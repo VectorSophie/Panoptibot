@@ -11,10 +11,10 @@ replies, mentions, reactions) in a Neo4j graph, extracted words and phrases into
 online sessions from presence updates. It stored message text only for members who switched on Copycat history.
 Logs were deleted after 30 days.
 
-## 2.0 (gate code implemented, not yet deployed)
+## 2.0 (live since 2026-12-10)
 
-The gate and the filtered views described here are implemented and tested, but not yet deployed. Until the bot
-runs, none of it applies to real data.
+The gate and the filtered views described here have applied to real data since 2026-12-10, when the bot was
+deployed and the admins' approved scope opened the gate.
 
 **Collected**, only in the channels listed in `scope.toml`: messages, edits, deletions, reactions, replies,
 mentions, attachment metadata (files are not downloaded), and channel and member metadata.

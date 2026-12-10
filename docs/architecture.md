@@ -24,7 +24,7 @@ weights and any Discord export. `.gitignore` and the sdist allowlist in `pyproje
 v1 is gone from this branch and remains on `master`. What it was and why it was retired is in the
 [devlog](DEVLOG.md#2026-08-27-down).
 
-## 2.0 foundation (spec 1, implemented, not yet deployed)
+## 2.0 foundation (spec 1, deployed 2026-12-10)
 
 ```mermaid
 flowchart TB
