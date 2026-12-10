@@ -166,3 +166,10 @@ Behaviour changes after the whole-branch review:
 
 Known follow-up for spec 2: strip opted-out members' IDs from `v_messages.mention_ids` and `reply_to_id`.
 
+## 2026-12-10: Foundation deployed on the bot host
+
+- v1's systemd units were disabled and saved; the v1 checkout moved to `/opt/panoptibot-v1`. Neo4j stays off.
+- Production runs from `/opt/panoptibot` as compose project `panoptibot-prod`, on fresh volumes, with the dev stack stopped.
+- init-db and the doctor passed; the bot posted the privacy notice, the gate opened, and the history backfill started.
+- Still to do: expose Postgres and Qdrant to the tailnet, install the watchdog and backups on the GPU host, run the failure drill.
+- Freeing disk space for the deploy: the host had 1.7 GB free; old Docker images, the build cache and v1's crash-loop journal were removed.

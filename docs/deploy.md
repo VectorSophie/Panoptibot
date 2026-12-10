@@ -1,7 +1,7 @@
 # Deploying Panoptibot 2.0 (spec 1: Foundation)
 
-Status: this runbook is written but has not been run. Nothing is deployed yet and the failure drill (section 8)
-has not been performed.
+Status: sections 1 to 3 were run on 2026-12-10 and the bot is live. Sections 4 onward (tailnet, watchdog, backups)
+and the failure drill (section 8) have not been run yet.
 
 Bot host: `<bot-host>`. Training and monitoring host: `<gpu-host>`. Both are on Tailscale. `<user>` is the login
 that runs the bot and the timers.
