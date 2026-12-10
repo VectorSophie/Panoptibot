@@ -40,12 +40,12 @@ members have had a notice period, and no message content is sent to outside APIs
 
 ## Status
 
-Panoptibot is between versions. The 2.0 foundation is deployed on the bot host (since 2026-12-10); the watchdog, backups and failure drill are not set up yet.
+Panoptibot is between versions. The 2.0 foundation is deployed (since 2026-12-10), with the watchdog, nightly backups and a passed failure drill.
 
 | Part | State |
 |---|---|
 | v1 (`master`): Neo4j activity graph, admin analytics commands, Copycat away-replies, CatBoost ranker for `/summary` | Retired on this branch (still on `master`). It has been down since 2026-08-27, when Neo4j stopped and the bot crashed on start. |
-| 2.0 spec 1, Foundation: Postgres + Qdrant, lossless ingestion, privacy gate, watchdog | [Designed](docs/superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md) and [planned](docs/superpowers/plans/2026-12-09-panoptibot-2-foundation.md). Implemented: Postgres and Qdrant in Docker Compose, the schema and filtered views, the scope policy and content gate, the ingestion store, reconciler and live handlers, heartbeat and background loops, `/health`, `/privacy` and `/help`, the watchdog and nightly backups, and a doctor that checks the logs directory, scope and database. 99 tests pass against a real Postgres and the Docker image builds. Deployed on the bot host on 2026-12-10 following the [runbook](docs/deploy.md) sections 1 to 3; the gate is open and the history backfill is running. Not done yet: tailnet exposure, the watchdog and backups on the GPU host, and the failure drill. |
+| 2.0 spec 1, Foundation: Postgres + Qdrant, lossless ingestion, privacy gate, watchdog | [Designed](docs/superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md) and [planned](docs/superpowers/plans/2026-12-09-panoptibot-2-foundation.md). Implemented: Postgres and Qdrant in Docker Compose, the schema and filtered views, the scope policy and content gate, the ingestion store, reconciler and live handlers, heartbeat and background loops, `/health`, `/privacy` and `/help`, the watchdog and nightly backups, and a doctor that checks the logs directory, scope and database. 99 tests pass against a real Postgres and the Docker image builds. Deployed on 2026-12-10 following the [runbook](docs/deploy.md): the gate is open and the history backfill is running, the watchdog runs on the GPU host, nightly backups are mirrored there, and the failure drill passed. |
 | 2.0 spec 2, Analysis core: episodes, lore evolution, chronicle, culture atlas, model program | Direction decided ([spec 1, section 11](docs/superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md#11-carried-into-spec-2-decided-2026-12-09-binding-input)). Not specified. |
 | 2.0 spec 3, Public surface: The Weekly Observer, recall, time capsule | Planned. Not specified. |
 
