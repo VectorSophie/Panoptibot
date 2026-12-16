@@ -1,0 +1,7 @@
+# Lab state lives outside version control (PB_LAB defaults to experiments/): private data, caches, results, benchmarks
+private/
+cache/
+results/
+benchmarks/
+logs/
+.venv/
