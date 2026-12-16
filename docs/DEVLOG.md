@@ -199,7 +199,14 @@ Spec 2 pivoted from time-sliced episodes to conversations as the base unit, deci
 - Conversation-level memory (participant, recency and embedding candidates) finds the right earlier conversation
   far more often than message-level retrieval, but on Discord retrieval augmentation did not measurably raise
   hidden-reply recovery, and the candidate combination learned on IRC does not transfer without refitting.
-- Hidden long-range Discord replies are rarely recoverable even with the correct conversation supplied, so long-range
-  explicit replies are best kept as typed `continues` relations rather than merges (recommended, not yet run).
+- Hidden long-range Discord replies are rarely recoverable even with the correct conversation supplied. A follow-up
+  diagnosis separated model, prompt and representation: a fuller rendering of history and neutral wording help
+  (IRC 30 to 40 of 50, Discord 2 to 5 of 31), GLM-5.3 does no better, and the limit is the target itself (median 3
+  words, never naming whom it answers). Explicit reply edges are therefore kept as observations in their own right,
+  independent of membership, and distance alone does not decide whether a long-range reply merges or links two
+  conversations.
+- The spike is complete. The [analysis core roadmap](superpowers/plans/2026-12-16-analysis-core-roadmap.md) (proposed)
+  orders the transition: the shared conversation graph and its revisable analytical state first, then the features
+  one at a time after the admins review the private report.
 - A private report renders Recall, Catch-up, Chronicle, Lore Evolution, Culture Atlas and the Weekly Observer from
   one conversation graph for inspection. Nothing of it is in the repository.
