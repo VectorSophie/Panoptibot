@@ -291,9 +291,46 @@ retrieval, 14 were retrieval failures and 13 decision failures.
 
 On Discord the limit is the decision, not retrieval: with the correct conversation supplied, Qwen4 accepted it in 1
 of 31 challenge cases. Even when the parent's conversation was still in the window (22 challenge targets), the plain
-run kept the hidden reply there only 8 times. A hidden long-range Discord reply usually reads as the start of
-something new. Without the reply link there is too little in the message itself, and adding candidates does not
-change that.
+run kept the hidden reply there only 8 times.
+
+### Why historical assignment stays near zero on Discord (`oracle.py diagnose`)
+
+The probe above did not record what the model chose instead, so the oracle condition was rerun on the targets whose
+correct conversation is not in the recent window, recording each choice and reason, under three prompts that
+separate the model, the prompt and the representation of history:
+
+- as_run: as in the runs (the parent plus the conversation's two latest lines; wording that asks for a clear
+  continuation and says nearby messages are more likely);
+- full: the earlier conversation rendered exactly like a recent one (up to 30 lines, parent included), neutral
+  wording;
+- forced: full, and the prompt states that the target continues one of the earlier dialogues.
+
+Correct choices (what was chosen otherwise in brackets), with properties of the target messages:
+
+| set, model | targets | median words in target | target names the parent's author | same author as parent | as_run | full | forced |
+|---|---|---|---|---|---|---|---|
+| IRC, Qwen4 thinking | 50 | 13 | 11 | 34 | 30 (17 new) | 36 (9 new) | 40 (4 new, 3 recent, 3 other earlier) |
+| Discord challenge, Qwen4 thinking | 31 | 3 | 0 | 2 | 2 (19 recent, 10 new) | 4 (17 recent, 10 new) | 5 (17 recent, 9 new) |
+| Discord challenge, GLM-5.3 | 31 | 3 | 0 | 2 | 0 (21 new, 10 recent) | 1 | 1 (17 new, 12 recent) |
+| Discord natural, Qwen4 thinking | 5 | 0 (4 of 5 are attachments or 5 words or fewer) | 0 | 4 | 0 | 0 | 0 (5 recent) |
+
+- Representation and prompt matter, but they are not the limit. On IRC, rendering history like a recent dialogue
+  and neutral wording raise correct choices from 30 to 36 of 50, and the forced prompt to 40. On Discord the same
+  changes move 2 to 4 and 5 of 31. The production prompt should still use the full rendering and neutral wording.
+- The model is not the limit either: GLM-5.3, the better judge, does worse here (0 to 1 of 31) and mostly declares
+  a new conversation.
+- The limit is the information in the target. Hidden long-range Discord replies are short reactions and answers
+  (26 of 31 have 5 words or fewer, median 3), never name whom they answer, and are mostly by someone other than the
+  parent's author; IRC's long-range targets are full sentences that often name the addressee or continue the
+  author's own earlier message. Without the reply link such a message fits a nearby conversation at least as well
+  as the right one, and even when told the answer is among the earlier dialogues, Qwen4 picks a recent dialogue in
+  17 of 31 cases. When it does pick an earlier dialogue under the forced prompt it is right every time (5 of 5),
+  so this is a lack of evidence, not confusion between candidates.
+- Consequence: for Discord the explicit reply edge is the evidence for long-range structure, which is why reply
+  edges are kept as observations independent of membership. Implicit long-range reattachment should not be
+  expected from the assigner.
+
+The private report (section 2d) shows eight of these cases with both models' choices and reasons.
 
 ### Conversational memory retrieval (`convmem.py`)
 
@@ -424,10 +461,11 @@ Components that earn their place, by measured evidence:
 
 1. Qwen4-35B-A3B DLA+SC with thinking decides membership. It is the only component that recovers implicit links
    (IRC implicit 96% vs ranker 85%; Discord hidden replies 92 to 97% within 40 messages vs 53 to 59%).
-2. Explicit Discord replies are hard reply edges. Short-range ones merge (they are what the hidden-reply test shows
-   the LLM recovers anyway). A long-range explicit reply (over 40 messages or a 6 hour gap) should link the two
-   conversations with a typed `continues` relation plus the reply edge rather than fuse them, because the oracle
-   probe shows such a message rarely reads as part of the old conversation. This is a recommendation, not yet run.
+2. Explicit Discord replies are stored as reply edges in their own right, independent of conversation membership.
+   They are observations, not a membership decision: a reply edge between two conversations does not merge them,
+   and distance alone does not turn it into a `continues` relation. How a long-range reply relates the two
+   conversations is decided from evidence (membership decision, judge, later corrections), and the edge is kept
+   whatever is decided.
 3. Conversation-level historical memory feeds the LLM's candidates: rank the conversations active in the last 7 days
    by participation and recency (free, CPU), plus the embedding of the author's recent activity, and present the top
    1 to 3 as earlier dialogues (the IRC probe used the IRC-trained learned ranker; on Discord participation and
@@ -439,10 +477,11 @@ Components that earn their place, by measured evidence:
 4. Qwen3-Embedding (4B, or 0.6B which tied on ranker features) for recall, centroids, relations and subtopics.
 5. Leiden subtopics and `continues`/`related_topic` relations for navigation inside and between large
    conversations. Large conversations are kept when the judge and size evidence support them.
-6. A coherence audit of the largest conversations, surfaced as candidate split points rather than automatic splits.
-   GLM-5.3 is the better judge (98.3% on IRC gold vs 95.8%, far fewer false separations) but needs both GPUs, so
-   the nightly audit can use Qwen4 on the conversations of 150+ messages, with a periodic GLM pass when the GPUs
-   are free.
+6. A coherence audit of large conversations, surfaced as candidate split points rather than automatic splits.
+   The 150-message threshold is an operational starting point taken from these samples (where flags concentrated),
+   not a definition of coherence; it should be revisited as audits accumulate. GLM-5.3 is the better judge (98.3% on
+   IRC gold vs 95.8%, far fewer false separations) but needs both GPUs, so the nightly audit can use Qwen4, with a
+   periodic GLM pass when the GPUs are free.
 
 Components that do not earn their place on Discord:
 
@@ -480,10 +519,11 @@ points on each of the 48 audited conversations.
   the oracle probe; the conversational memory study; size, coherence (two judges) and splitting; seven Discord
   samples (three natural, four long-range challenge windows); the six feature views in the private report.
 - Recommended architecture: see "Architecture recommendation" above.
-- Not yet run: long-range explicit replies as `continues` relations instead of merges; the effect of that on the
-  judge's suspected merges; blind human labels (the annotation UI is ready, `annotate.py --mode blind`), which are
+- Status: complete as a spike (2026-12-16). The production design starts from the
+  [analysis core roadmap](../../docs/superpowers/plans/2026-12-16-analysis-core-roadmap.md).
+- Not run: blind human labels (the annotation UI is ready, `annotate.py --mode blind`), which are
   the only Discord ground truth for false merges and fragmentation.
 - Reproducing the Discord part: `pick_windows.py` (window choice, counts only), `data.py fetch` on each samples file,
   then `encode.py embed`, `retrieval.py pairs/collect`, `linkmodel.py stage1/stage2`, `llm_dla.py ... [--retrieve]`
-  on `discord` and `discord-masked`, `graph.py build`, `analysis.py masked`, `convmem.py prep/eval`, `oracle.py`,
+  on `discord` and `discord-masked`, `graph.py build`, `analysis.py masked`, `convmem.py prep/eval`, `oracle.py` and `oracle.py diagnose`,
   `judge.py validate/discord/agree`, `titles.py`, `features.py prep`, `report.py`.
