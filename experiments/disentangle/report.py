@@ -243,6 +243,69 @@ JS = """function show(s,m){document.querySelectorAll('[data-sample="'+s+'"]').fo
 document.querySelectorAll('[data-tabs="'+s+'"] button').forEach(b=>b.classList.toggle('on',b.dataset.m==m));}"""
 
 
+def oracle_failures(samples):
+    """Why hidden long-range Discord replies are not reassigned even with the correct conversation supplied."""
+    from graph import llm_decisions
+    q = PRIVATE_DIR / "oracle-diagnose.discord.Qwen4-35B-A3B.json"
+    if not q.exists():
+        return "<p class=muted>Run oracle.py diagnose first.</p>"
+    rows = json.loads(q.read_text())
+    gp = PRIVATE_DIR / "oracle-diagnose.discord.GLM-5.3-Flash.nothink.json"
+    glm = {(r["file"], r["target"]): r for r in json.loads(gp.read_text())} if gp.exists() else {}
+    dec = llm_decisions(PRIVATE_DIR / "llm.Qwen4-35B-A3B.discord-masked.prev40.subs5.think.json")
+    counts = []
+    for tag in ("irc.Qwen4-35B-A3B", "discord.Qwen4-35B-A3B", "discord.GLM-5.3-Flash.nothink"):
+        rp = RESULTS / f"oracle-diagnose-{tag}.json"
+        if rp.exists():
+            R = json.loads(rp.read_text())
+            for g in ("irc", "challenge", "natural"):
+                if g in R:
+                    r = R[g]
+                    cell = lambda v, r=r: str(r[v].get("correct", 0))  # noqa: E731
+                    counts.append(f"<tr><td>{E(tag)}</td><td>{g}</td><td>{r['targets']}</td><td>{r['target_words_median']}</td>"
+                                  f"<td>{r['names_parent_author']}</td><td>{r['same_author_as_parent']}</td>"
+                                  f"<td>{cell('as_run')}</td><td>{cell('full')}</td><td>{cell('forced')}</td></tr>")
+    out = ["<p>Targets: hidden replies whose parent's conversation is no longer among the recent dialogues. The model is "
+           "given the correct conversation plus two retrieved distractors as earlier dialogues, under three prompts: "
+           "<b>as_run</b> (the parent and the conversation's two latest lines, cautious wording), <b>full</b> (the earlier "
+           "conversation rendered like a recent one, up to 30 lines, neutral wording) and <b>forced</b> (full, and told the "
+           "target continues one of the earlier dialogues). Counts are correct choices.</p>"
+           "<table><tr><th>model</th><th>set</th><th>targets</th><th>median words in target</th><th>target names parent's "
+           "author</th><th>same author as parent</th><th>as_run</th><th>full</th><th>forced</th></tr>" + "".join(counts) + "</table>"]
+    by_kind = {}
+    for r in rows:
+        by_kind.setdefault((r["group"], r["forced"]["kind"]), []).append(r)
+    picks = (by_kind.get(("challenge", "recent dialogue"), [])[:3] + by_kind.get(("challenge", "new"), [])[:3]
+             + by_kind.get(("challenge", "correct"), [])[:1] + by_kind.get(("natural", "recent dialogue"), [])[:1])
+    for r in picks:
+        msgs = samples[r["file"].removesuffix(".masked")]
+        d = dec[r["file"]]
+        c, p = r["target"], r["parent"]
+        mem = lambda dd: [k for k in sorted(d) if k < c and d[k]["dialogue"] == dd]  # noqa: E731
+        gold = mem(int(r["gold_dialogue"]))
+        shown = sorted(set(gold[-3:]) | {p})
+        line = lambda i: msg_line(msgs, i, {}, {})  # noqa: E731
+        verdicts = ""
+        for name, rr in (("Qwen4", r), ("GLM", glm.get((r["file"], c)))):
+            if not rr:
+                continue
+            for v in ("as_run", "full", "forced"):
+                x = rr[v]
+                verdicts += (f"<li>{name} {v}: <span class='tag{'' if x['kind'] == 'correct' else ' unc'}'>{E(x['kind'])}"
+                             f"{' #' + E(str(x['choice'])) if x['choice'] not in (None, 'error') else ''}</span> {E(x['reason'])}</li>")
+        chosen = r["forced"]["choice"] if r["forced"]["kind"] == "recent dialogue" else None
+        chosen_html = ("<p class=muted>Recent dialogue Qwen4 chose under forced (latest lines):</p>"
+                       + "".join(line(i) for i in mem(int(chosen))[-3:])) if chosen else ""
+        out.append(f"<details class=conv><summary><b>{E(r['file'])} #{c}</b> {r['group']}: {r['gap_messages']} messages and "
+                   f"{r['gap_hours']} h after its parent; Qwen4 forced: {E(r['forced']['kind'])}</summary>"
+                   f"<p class=muted>Correct earlier conversation (its parent and latest lines before the target):</p>"
+                   + "".join(line(i) for i in shown)
+                   + "<p class=muted>Target (reply hidden from the model) and the lines after it:</p>"
+                   + "".join(line(i) for i in range(c, min(len(msgs), c + 4)))
+                   + chosen_html + f"<ul>{verdicts}</ul></details>")
+    return "".join(out)
+
+
 def main():
     reps = json.loads((PRIVATE_DIR / "representations.json").read_text())
     samples = {f["name"]: f["messages"] for f in load_dataset("discord")}
@@ -292,6 +355,7 @@ def main():
                             "convmem.json", "judge-irc.Qwen4-35B-A3B.json", "judge-irc.GLM-5.3-Flash.json")
                   if (RESULTS / n).exists())
     parts.append("<h2>2c. Implicit links, long-range recovery, conversational memory (counts; tables in the README)</h2>" + raw)
+    parts.append("<h2>2d. Why hidden long-range replies are not reassigned (oracle diagnosis)</h2>" + oracle_failures(samples))
     parts.append("<h2>3. Recovered conversations</h2><p class=muted>Each lane is one conversation, dots are its messages in stream "
                  "order, orange rings are bridge (overlapping) members, grey dots on the last lane are standalone or ambient messages. "
                  "Green tags mark conversations and subtopics matching the private topic probes.</p>")

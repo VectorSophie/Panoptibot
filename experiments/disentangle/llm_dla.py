@@ -90,7 +90,8 @@ def utt(m, msgs):
     return u
 
 
-def prompt(msgs, i, dialogue_of, members, w_prev, w_subs, retrieved=()):
+def prompt(msgs, i, dialogue_of, members, w_prev, w_subs, retrieved=(), earlier_full=False, earlier_text=EARLIER):
+    """earlier_full/earlier_text: oracle.py diagnose only (earlier dialogues rendered like recent ones, other wording)."""
     prev = range(max(0, i - w_prev), i)
     cands = sorted({dialogue_of[k] for k in prev if k in dialogue_of}, key=lambda d: members[d][0])
     dialogues = []
@@ -105,14 +106,19 @@ def prompt(msgs, i, dialogue_of, members, w_prev, w_subs, retrieved=()):
         if d is None or d in seen:
             continue
         seen.add(d)
+        head = {"dialogue_id": str(d), "participants": sorted({msgs[k]["name"] for k in members[d]}),
+                "time_difference_from_target_seconds": float(msgs[i]["t"] - msgs[members[d][-1]]["t"])}
+        if earlier_full:
+            ms = members[d][-MAX_PER_DIALOGUE:]
+            ms = ms if j in ms else [j] + ms[1:]   # keep the retrieved utterance (the parent, in the oracle condition)
+            earlier.append(head | {"utterances": [utt(msgs[k], msgs) for k in ms]})
+            continue
         tail = [k for k in members[d][-3:] if k != j]
-        earlier.append({"dialogue_id": str(d), "participants": sorted({msgs[k]["name"] for k in members[d]}),
-                        "time_difference_from_target_seconds": float(msgs[i]["t"] - msgs[members[d][-1]]["t"]),
-                        "matching_utterance": utt(msgs[j], msgs), "latest_utterances": [utt(msgs[k], msgs) for k in tail]})
+        earlier.append(head | {"matching_utterance": utt(msgs[j], msgs), "latest_utterances": [utt(msgs[k], msgs) for k in tail]})
     ids = cands + [int(e["dialogue_id"]) for e in earlier]
     subs = [utt(msgs[k], msgs) for k in range(i + 1, min(len(msgs), i + 1 + w_subs))]
     target = json.dumps(utt(msgs[i], msgs), ensure_ascii=False, indent=1)
-    body = (f"{INSTRUCTION}{EARLIER if earlier else ''}\n# Chat data\n\n## Candidate dialogue IDs\n" + "\n".join(str(d) for d in ids) +
+    body = (f"{INSTRUCTION}{earlier_text if earlier else ''}\n# Chat data\n\n## Candidate dialogue IDs\n" + "\n".join(str(d) for d in ids) +
             "\n\n## Previous dialogues\n" + json.dumps(dialogues, ensure_ascii=False, indent=1) +
             ("\n\n## Earlier dialogues\n" + json.dumps(earlier, ensure_ascii=False, indent=1) if earlier else "") +
             f"\n\n## Target utterance\n{target}\n\n## Subsequent utterances\n" + json.dumps(subs, ensure_ascii=False, indent=1) +
