@@ -176,3 +176,30 @@ Known follow-up for spec 2: strip opted-out members' IDs from `v_messages.mentio
 - The watchdog runs every 5 minutes on the GPU host and posts to the admin channel through a webhook. Its database URL uses the bot host's tailnet IP, because the short MagicDNS name does not resolve there.
 - Nightly backups run on the bot host (user timer, lingering on) and are mirrored to the GPU host. A test dump was checked with `pg_restore -l`.
 - Failure drill passed: Postgres was stopped for six minutes. The watchdog posted the problem within four minutes and the recovery one run after restart; `/health` answered during the outage with `postgres: DOWN`; a message whose live write failed during the outage was fetched by the reconciler after restart and stored; no duplicate rows.
+
+## 2026-12-15 to 16: conversation disentanglement spike (experiments)
+
+Spec 2 pivoted from time-sliced episodes to conversations as the base unit, decided prototype-first. The spike in
+[`experiments/disentangle/`](../experiments/disentangle/README.md) holds the full record; the short version:
+
+- Benchmarks: the Ubuntu IRC disentanglement set (Kummerfeld et al. 2019, CC-BY-4.0) for everything trained or
+  tuned. Nothing is trained on Discord content. Discord samples are read only through the views, processed on the
+  GPU host, and their content never leaves the lab's private directory.
+- Local Qwen4-35B-A3B with thinking, in the DLA+SC formulation, beats every trained model on IRC and is the only
+  component that recovers implicit links (96% of IRC implicit links kept, 92 to 97% of hidden Discord replies within
+  40 messages). Retrieval-augmented candidates lift IRC long-range recovery from 20 to 60% without more false merges
+  (EM F1 60.7).
+- Tried and dropped: silence sessions and embeddings as membership; merge diagnostics (failed validation on IRC);
+  splitting to enforce smaller conversations; message-level semantic retrieval as the main memory mechanism; the
+  Qwen3 reranker on Discord, which is at chance on this server's chat.
+- Large conversations are kept when supported: on IRC, Qwen4's 100+ message conversations are 98% pure. Leiden
+  subtopics give navigation inside them. On Discord two coherence judges, validated on IRC gold (Qwen4 95.8%,
+  GLM-5.3 98.3%), both flag 10 of the 12 conversations of 150+ messages as partly over-merged, while most of 50 to
+  149 hold up. Judged boundaries are shown as candidate split points, not applied.
+- Conversation-level memory (participant, recency and embedding candidates) finds the right earlier conversation
+  far more often than message-level retrieval, but on Discord retrieval augmentation did not measurably raise
+  hidden-reply recovery, and the candidate combination learned on IRC does not transfer without refitting.
+- Hidden long-range Discord replies are rarely recoverable even with the correct conversation supplied, so long-range
+  explicit replies are best kept as typed `continues` relations rather than merges (recommended, not yet run).
+- A private report renders Recall, Catch-up, Chronicle, Lore Evolution, Culture Atlas and the Weekly Observer from
+  one conversation graph for inspection. Nothing of it is in the repository.
