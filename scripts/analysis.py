@@ -5,6 +5,7 @@
   panoptibot-analysis backfill --budget H [--container ID ...] [--phase-a-days N] [--phases a|ab]
                                                      start containers, then phase A, phase B and the seam rebuild
   panoptibot-analysis rebuild --container ID --since DATE [--until DATE]
+  panoptibot-analysis stats                          counts: decisions, flags, sizes, reply checks, titles, backlog
   panoptibot-analysis derive --run ID                vectors, subtopics, relations (GPU; started by the runs above)
 
 Nothing is assigned until `backfill` starts a container; `nightly` then keeps it current. Validate on a bounded
@@ -196,6 +197,52 @@ async def run(url: str, kind: str, work, args) -> tuple[int, dict]:
     return run_id, counts
 
 
+STATS = {
+    "assignments": "SELECT count(*) FROM analysis.assignments",
+    "decision_join": "SELECT count(*) FROM analysis.assignments WHERE decision = 'join'",
+    "decision_new": "SELECT count(*) FROM analysis.assignments WHERE decision = 'new'",
+    "decision_ambient": "SELECT count(*) FROM analysis.assignments WHERE decision = 'ambient'",
+    "flag_reply_elsewhere": "SELECT count(*) FROM analysis.assignments WHERE 'reply_elsewhere' = ANY(flags)",
+    "flag_schema_retry": "SELECT count(*) FROM analysis.assignments WHERE 'schema_retry' = ANY(flags)",
+    "joined_earlier_dialogue": "SELECT count(*) FROM analysis.assignments WHERE evidence->>'historical' = 'true'",
+    "conversations_active": "SELECT count(*) FROM analysis.conversations WHERE status = 'active'",
+    "conversations_retired": "SELECT count(*) FROM analysis.conversations WHERE status = 'retired'",
+    "size_1": "SELECT count(*) FROM (SELECT 1 FROM analysis.assignments GROUP BY conversation_id HAVING count(*) = 1) x",
+    "size_2_11": "SELECT count(*) FROM (SELECT 1 FROM analysis.assignments GROUP BY conversation_id"
+                 " HAVING count(*) BETWEEN 2 AND 11) x",
+    "size_12_149": "SELECT count(*) FROM (SELECT 1 FROM analysis.assignments GROUP BY conversation_id"
+                   " HAVING count(*) BETWEEN 12 AND 149) x",
+    "size_150_plus": "SELECT count(*) FROM (SELECT 1 FROM analysis.assignments GROUP BY conversation_id"
+                     " HAVING count(*) >= 150) x",
+    "size_max": "SELECT COALESCE(max(n), 0) FROM (SELECT count(*) n FROM analysis.assignments GROUP BY conversation_id) x",
+    # mandatory (spec 9): every explicit reply with both endpoints visible and assigned appears in reply_links
+    "replies_both_assigned": "SELECT count(*) FROM v_messages m JOIN analysis.assignments a ON a.message_id = m.id"
+                             " JOIN analysis.assignments p ON p.message_id = m.reply_to_id",
+    "reply_links": "SELECT count(*) FROM analysis.reply_links",
+    # diagnostic: share of those replies whose endpoints share a conversation
+    "replies_same_conversation": "SELECT count(*) FROM v_messages m JOIN analysis.assignments a ON a.message_id = m.id"
+                                 " JOIN analysis.assignments p ON p.message_id = m.reply_to_id"
+                                 " WHERE a.conversation_id = p.conversation_id",
+    "titled": "SELECT count(*) FROM analysis.conversations WHERE title IS NOT NULL",
+    "described": "SELECT count(*) FROM analysis.conversations WHERE description IS NOT NULL",
+    "text_stale": "SELECT count(*) FROM analysis.conversations WHERE status = 'active' AND text_stale",
+    "subtopics": "SELECT count(*) FROM analysis.subtopics",
+    "relations_continues": "SELECT count(*) FROM analysis.relations WHERE kind = 'continues'",
+    "relations_related_topic": "SELECT count(*) FROM analysis.relations WHERE kind = 'related_topic'",
+    "containers_started": "SELECT count(*) FROM analysis.containers",
+    "containers_backfill_complete": "SELECT count(*) FROM analysis.containers WHERE backfill_complete",
+    "backlog_phase_a": "SELECT count(*) FROM v_messages m JOIN analysis.containers c ON c.container_id = m.channel_id"
+                       " WHERE m.id > c.assigned_through",
+    "backlog_phase_b": "SELECT count(*) FROM v_messages m JOIN analysis.containers c ON c.container_id = m.channel_id"
+                       " WHERE m.id > c.backfill_through AND m.id <= c.seam_id",
+}
+
+
+async def stats(url: str) -> dict[str, int]:
+    async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+        return {k: (await (await conn.execute(q)).fetchone())[0] for k, q in STATS.items()}
+
+
 async def check(url: str, qdrant_url: str, qdrant_key: str) -> list[tuple[str, bool]]:
     results: list[tuple[str, bool]] = []
     async with await psycopg.AsyncConnection.connect(url, autocommit=True, connect_timeout=10) as conn:
@@ -233,6 +280,7 @@ def main() -> None:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("check")
+    sub.add_parser("stats")
     n = sub.add_parser("nightly")
     n.add_argument("--budget", type=float, default=4.0, help="hours")
     b = sub.add_parser("backfill")
@@ -256,6 +304,10 @@ def main() -> None:
         for name, ok in results:
             print(f"{'ok  ' if ok else 'FAIL'} {name}")
         sys.exit(0 if all(ok for _, ok in results) else 1)
+    if args.command == "stats":
+        for k, v in asyncio.run(stats(url)).items():
+            print(f"{k}={v}")
+        return
     if args.command == "derive":
         print(" ".join(f"{k}={v}" for k, v in sorted(asyncio.run(derive(url, args.run)).items())))
         return
