@@ -389,11 +389,25 @@ The first usable feature. It is admin-only and available in the admin channel, a
 - Pipeline units ported from the spike get regression tests on synthetic inputs, labelled as such: prompt rendering,
   memory ranking, ambient rules, id matching and lineage, Leiden with a fixed seed, and grounding checks.
 - Gates for stage 2, run from `experiments/`, which may import runtime code:
-  - IRC regression: the production assigner on the Ubuntu IRC test set must reach EM F1 of at least 55.6, the
-    spike's plain thinking run (56.6) minus one point. The memory-augmented figure is reported as a new measurement.
-  - Natural Discord samples: the share of explicit replies kept in their parent's conversation, as a label-free check,
-    must be at least the spike's Qwen4 thinking rate on sample3 (316 of 324) minus 1%. ARI against the spike's
-    partition is reported, not gated, because greedy decoding under vLLM batching is not reproducible.
+  - IRC regression (mandatory): exact-match F1 of at least 55.6. This is the spike's reference minus one point.
+    - Metric: the F1 of predicted conversations that exactly equal a gold conversation, with singleton
+      conversations excluded on both sides. It is pooled over the 10 files and 5,000 annotated messages of the
+      Ubuntu IRC test set (Kummerfeld et al. 2019) and computed by `exact_match` in
+      `experiments/disentangle/metrics.py`, which matched the official DSTC8 scorer on the spike's predictions.
+    - Reference: 56.6 (P 55.1, R 58.3), from Qwen4-35B-A3B DLA+SC with thinking, a plain 40-message window and no
+      retrieval.
+    - The production configuration, with its conversation memory, must reach the threshold on its own. The
+      plain-window figure is reported alongside it.
+  - Explicit reply edges (mandatory): every explicit reply whose two messages are both visible and assigned appears
+    in `reply_links`. This holds by construction, because edges are read from observations, and the gate checks it
+    by query anyway.
+    - Reply preservation and membership are separate properties: a reply's two messages need not belong to the same
+      conversation.
+    - The share of replies whose endpoints share a conversation is a comparative diagnostic against the spike's Qwen4
+      thinking run on sample3 (316 of 324). It is reported, not gated, and so is ARI against the spike's partitions,
+      because greedy decoding under vLLM batching is not reproducible.
+  - Bounded samples first: the pipeline runs end to end on the pinned natural samples and on one bounded window of
+    live data before any unrestricted historical backfill starts.
   - Measured nightly cost.
 - Blind labels: the exercise prepared now has two stretches of 60 target messages each, with 30 messages of context:
   - sample1, inside the region where the dominant long conversation is in question;
@@ -402,6 +416,8 @@ The first usable feature. It is admin-only and available in the admin channel, a
     only.
   - When labels exist, the spike's runs and the production pipeline are scored on them with `metrics.py`. Results go
     in the experiment README (counts and metrics only) and examples go in the private report.
+- Until the blind labels have been collected and scored, the pipeline is described as validated on IRC only. It
+  is never presented as validated on this server's chat.
 - `/recall`: the stage 4 exit is that the admins use it on real questions. Their reported misses go to the corrections
   backlog or the evaluation notes.
 
