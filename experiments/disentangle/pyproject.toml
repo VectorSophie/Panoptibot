@@ -16,6 +16,7 @@ dependencies = [
     "torch>=2.9",
     "transformers>=4.57",
     "accelerate>=1.2",
+    "aiohttp>=3.11",  # prod_check.py runs the production LLM client
 ]
 
 [tool.uv]
