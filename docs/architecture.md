@@ -65,7 +65,7 @@ Commands after spec 1: `/health` (admins), `/privacy show | optout | optin`, `/h
 ## Analysis core (spec 2, stage 1 of 4 implemented)
 
 [Spec 2](superpowers/specs/2026-12-17-panoptibot-2-analysis-core-design.md) turns observations into a conversation
-graph kept as revisable analytical state. Implemented so far (stage 1, not yet deployed):
+graph kept as revisable analytical state. Implemented so far (stage 1, deployed 2026-12-17):
 
 - **The `analysis` schema** (migration 003): runs with provenance, per-container cursors, conversations,
   assignments with structured evidence and flags, lineage, subtopics, relations, audits, corrections and the vector
