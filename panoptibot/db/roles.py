@@ -36,3 +36,40 @@ async def ensure_ml_role(conn: psycopg.AsyncConnection, password: str, *, role: 
     """Create or refresh the read-only role the GPU host uses. Views run with owner rights,
     so SELECT on the views does not expose the underlying tables."""
     await _ensure_login_with_views(conn, role, password, ML_READABLE)
+
+
+ANALYSIS_ROLE = "panoptibot_analysis"
+ANALYSIS_READABLE = ("v_messages", "v_reactions", "v_members")
+
+
+async def ensure_analysis_role(
+    conn: psycopg.AsyncConnection, password: str, *, role: str = ANALYSIS_ROLE
+) -> None:
+    """Create or refresh the role the GPU-host pipeline writes with (spec 2, section 4.2): it reads the filtered
+    views and writes analysis tables, proposes corrections (op, args and audit_id only, so status stays
+    'proposed' and origin 'audit'), and never sees the vector purge queue or any other public table.
+    Grants are recomputed from the catalog on every call, so tables added by later migrations are covered."""
+    ident = await _ensure_login_with_views(conn, role, password, ANALYSIS_READABLE)
+    tables = [
+        name
+        for (name,) in await (
+            await conn.execute(
+                "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+                " WHERE n.nspname = 'analysis' AND c.relkind = 'r' ORDER BY 1"
+            )
+        ).fetchall()
+    ]
+    writable = [t for t in tables if t not in ("corrections", "vector_purge")]
+    qualified = lambda names: sql.SQL(", ").join(sql.Identifier("analysis", t) for t in names)  # noqa: E731
+    for statement in (
+        "GRANT USAGE ON SCHEMA analysis TO {role}",
+        "REVOKE ALL ON ALL TABLES IN SCHEMA analysis FROM {role}",
+        "REVOKE ALL ON ALL SEQUENCES IN SCHEMA analysis FROM {role}",
+        "REVOKE ALL ON ALL FUNCTIONS IN SCHEMA analysis FROM {role}",
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON {writable} TO {role}",
+        "GRANT SELECT, INSERT (op, args, audit_id) ON analysis.corrections TO {role}",
+        "GRANT SELECT ON analysis.reply_links, analysis.thread_starts TO {role}",
+        "GRANT USAGE ON ALL SEQUENCES IN SCHEMA analysis TO {role}",
+        "GRANT EXECUTE ON FUNCTION analysis.lock_sources(bigint[]) TO {role}",
+    ):
+        await conn.execute(sql.SQL(statement).format(role=ident, writable=qualified(writable)))
