@@ -26,6 +26,16 @@ class HealthFormatTest(unittest.TestCase):
         self.assertIn("#art: 40 messages, backfilling", text)
         self.assertIn("gate: wait_notice", text)
         self.assertIn("backfill: 1/2 channels done", text)
+        self.assertIn("analysis heartbeat: never", text)
+        self.assertNotIn("vector purge queue", text)
+
+    def test_analysis_lines(self) -> None:
+        text = format_health(
+            now=NOW, db_ms=3.2, qdrant_ok=True, beats={"analysis": (NOW - timedelta(hours=5), {})},
+            channels=[], gate="open", errors_1h=0, purge_pending=12,
+        )
+        self.assertIn("analysis heartbeat: 5h ago", text)
+        self.assertIn("vector purge queue: 12", text)
 
     def test_database_down(self) -> None:
         text = format_health(now=NOW, db_ms=None, qdrant_ok=False, beats={}, channels=[], gate="unknown", errors_1h=7)

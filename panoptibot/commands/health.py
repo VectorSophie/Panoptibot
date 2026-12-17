@@ -10,6 +10,7 @@ import discord
 import psycopg
 from discord import app_commands
 
+from panoptibot.analysis.vectors import purge_queue_length
 from panoptibot.bot.context import ServiceContainer
 from panoptibot.bot.security import enforce_command_access
 from panoptibot.ops.heartbeat import read_beats
@@ -34,15 +35,18 @@ def format_health(
     channels: list[tuple[str, bool, int]],
     gate: str,
     errors_1h: int,
+    purge_pending: int | None = None,
 ) -> str:
     lines = [
         f"postgres: ok ({db_ms:.1f} ms)" if db_ms is not None else "postgres: DOWN",
         f"qdrant: {'ok' if qdrant_ok else 'DOWN'}",
     ]
-    for service in ("bot", "reconciler"):
+    for service in ("bot", "reconciler", "analysis"):
         lines.append(f"{service} heartbeat: {_age(now, beats[service][0]) if service in beats else 'never'}")
     lines.append(f"gate: {gate}")
     lines.append(f"errors (1h): {errors_1h}")
+    if purge_pending is not None:
+        lines.append(f"vector purge queue: {purge_pending}")
     lines.append(f"backfill: {sum(1 for _, done, _ in channels if done)}/{len(channels)} channels done")
     for name, done, count in channels:
         lines.append(f"#{name}: {count} messages, {'backfill done' if done else 'backfilling'}")
@@ -85,6 +89,7 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
         beats: dict[str, Any] = {}
         channels: list[tuple[str, bool, int]] = []
         gate = "unknown"
+        purge_pending: int | None = None
         if db_ms is not None:
             try:
                 async with services.db.connection() as conn:
@@ -95,15 +100,16 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
                         now=now, approved=services.scope.approved, notice_days=services.scope.notice_days,
                         notice_posted_at=row.notice_posted_at, content_enabled_at=row.content_enabled_at,
                     ).value
+                purge_pending = await purge_queue_length(conn)
             except Exception as exc:
                 services.logger.error(
                     "health_db_failed",
                     {"timestamp": now.isoformat(), "error": str(exc), "traceback": traceback.format_exc()},
                 )
-                db_ms, beats, channels, gate = None, {}, [], "unknown"
+                db_ms, beats, channels, gate, purge_pending = None, {}, [], "unknown", None
         text = format_health(
             now=now, db_ms=db_ms, qdrant_ok=qdrant_ok, beats=beats, channels=channels,
-            gate=gate, errors_1h=services.logger.errors_last_hour(),
+            gate=gate, errors_1h=services.logger.errors_last_hour(), purge_pending=purge_pending,
         )
         if len(text) > 1900:
             text = text[:1900].rsplit("\n", 1)[0] + "\n(truncated)"

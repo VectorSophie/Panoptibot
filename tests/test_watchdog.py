@@ -28,6 +28,14 @@ class EvaluateTest(unittest.TestCase):
         checks = evaluate(NOW, beats(timedelta(minutes=16), timedelta(hours=3), errors=21))
         self.assertEqual(failing(checks), {"bot", "reconciler", "errors"})
 
+    def test_analysis_checked_only_once_it_has_beaten(self) -> None:
+        healthy = beats(timedelta(minutes=1), timedelta(minutes=1))
+        self.assertNotIn("analysis", {c.name for c in evaluate(NOW, healthy)})
+        fresh = {**healthy, "analysis": (NOW - timedelta(hours=25), {})}
+        self.assertEqual(failing(evaluate(NOW, fresh)), set())
+        stale = {**healthy, "analysis": (NOW - timedelta(hours=27), {})}
+        self.assertEqual(failing(evaluate(NOW, stale)), {"analysis"})
+
     def test_missing_beats_fail(self) -> None:
         self.assertEqual(failing(evaluate(NOW, {})), {"bot", "reconciler"})
 
