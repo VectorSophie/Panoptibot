@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 from datetime import UTC, datetime
 from typing import Any
 import traceback
 
 import discord
 
+from panoptibot.analysis.vectors import delete_points, drain_vector_purge
 from panoptibot.bot.context import ServiceContainer
 from panoptibot.bot.logger import cleanup_old_logs
 from panoptibot.ingest import store
@@ -20,6 +22,7 @@ from panoptibot.scope.policy import split_message
 HEARTBEAT_SECONDS = 60
 RECONCILE_SECONDS = 30 * 60
 MAINTENANCE_SECONDS = 24 * 60 * 60
+VECTOR_PURGE_SECONDS = 5 * 60
 
 
 class Runtime:
@@ -42,6 +45,7 @@ class Runtime:
             asyncio.create_task(self._heartbeat_loop()),
             asyncio.create_task(self._reconcile_loop()),
             asyncio.create_task(self._maintenance_loop()),
+            asyncio.create_task(self._vector_purge_loop()),
         ]
 
     def _log(self, event: str, exc: BaseException) -> None:
@@ -124,6 +128,16 @@ class Runtime:
             except Exception as exc:
                 self._log("maintenance_failed", exc)
             await asyncio.sleep(MAINTENANCE_SECONDS)
+
+    async def _vector_purge_loop(self) -> None:
+        settings = self.services.settings
+        delete = functools.partial(delete_points, settings.qdrant_url, settings.qdrant_api_key)
+        while True:
+            try:
+                await drain_vector_purge(self.services.db, delete)
+            except Exception as exc:  # Qdrant or Postgres down: the queue keeps the points until the next try
+                self._log("vector_purge_failed", exc)
+            await asyncio.sleep(VECTOR_PURGE_SECONDS)
 
     async def sync_members(self, guild: discord.Guild) -> None:
         try:

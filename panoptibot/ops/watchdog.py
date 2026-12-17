@@ -8,6 +8,7 @@ import urllib.request
 
 BOT_STALE = timedelta(minutes=15)
 RECONCILER_STALE = timedelta(hours=2)
+ANALYSIS_STALE = timedelta(hours=26)  # nightly run plus slack
 ERROR_LIMIT = 20
 
 Beats = dict[str, tuple[datetime, dict[str, Any]]]
@@ -32,12 +33,15 @@ def evaluate(now: datetime, beats: Beats | None) -> list[Check]:
     if beats is None:
         return [Check("database", True, "Postgres is unreachable from the GPU host (bot host down?)")]
     errors = int(beats.get("bot", (now, {}))[1].get("errors_1h", 0))
-    return [
+    checks = [
         Check("database", False, "reachable"),
         _staleness(now, beats, "bot", BOT_STALE),
         _staleness(now, beats, "reconciler", RECONCILER_STALE),
         Check("errors", errors > ERROR_LIMIT, f"{errors} errors in the last hour"),
     ]
+    if "analysis" in beats:  # checked once the pipeline has run, so nothing alerts before it is deployed
+        checks.append(_staleness(now, beats, "analysis", ANALYSIS_STALE))
+    return checks
 
 
 def transitions(
