@@ -35,6 +35,7 @@ from dotenv import load_dotenv
 
 from panoptibot.analysis import derive as D
 from panoptibot.analysis import pipeline as P
+from panoptibot.analysis import relations as R
 from panoptibot.analysis.llm import LLM
 from panoptibot.analysis.store import begin_run, finish_run
 
@@ -133,7 +134,7 @@ async def derive(url: str, run_id: int) -> dict:
         counts |= await D.sync_vectors(conn, embedder.encode, embedder.dim, env("QDRANT_URL", "http://127.0.0.1:6333"),
                                        env("QDRANT_API_KEY"), run_id)
         counts |= await D.write_subtopics(conn, embedder.encode, run_id, touched)
-        counts |= await D.write_relations(conn, embedder.encode, run_id, touched)
+        counts |= await R.write_candidates(conn, embedder.encode, run_id, touched)
         resources = {"embedding_model": f"{embedder.name}@{embedder.revision[:8]}",
                      "derive_seconds": round(time.monotonic() - started, 1),
                      "derive_peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 1)}
@@ -163,7 +164,7 @@ async def run(url: str, kind: str, work, args) -> tuple[int, dict]:
     deadline = started + args.budget * 3600
     loaded_before = model_loaded(model)
     async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
-        config = P.run_config(model) | {"budget_hours": args.budget, "llm_concurrency": int(env("LLM_CONCURRENCY", "4"))}
+        config = P.run_config(model) | R.config() | {"budget_hours": args.budget, "llm_concurrency": int(env("LLM_CONCURRENCY", "4"))}
         run_id = await begin_run(conn, kind, config=config)
         tally = P.Tally()
         llm = LLM(env("LLM_ENDPOINT"), model, concurrency=config["llm_concurrency"])
@@ -178,6 +179,7 @@ async def run(url: str, kind: str, work, args) -> tuple[int, dict]:
                 if tally.counts["assigned"] or await D.touched_conversations(conn):
                     await asyncio.to_thread(derive_job, url, run_id)
                     extra |= await D.write_titles(conn, llm, run_id, await D.touched_conversations(conn), deadline)
+                extra |= await R.judge_relations(conn, llm, run_id, deadline)
             if env("QDRANT_URL"):
                 extra |= await D.sweep_vectors(conn, env("QDRANT_URL"), env("QDRANT_API_KEY"))
             extra |= await P.housekeeping(conn, run_id)
@@ -227,8 +229,10 @@ STATS = {
     "described": "SELECT count(*) FROM analysis.conversations WHERE description IS NOT NULL",
     "text_stale": "SELECT count(*) FROM analysis.conversations WHERE status = 'active' AND text_stale",
     "subtopics": "SELECT count(*) FROM analysis.subtopics",
-    "relations_continues": "SELECT count(*) FROM analysis.relations WHERE kind = 'continues'",
-    "relations_related_topic": "SELECT count(*) FROM analysis.relations WHERE kind = 'related_topic'",
+    **{f"relations_{k}": f"SELECT count(*) FROM analysis.relations WHERE kind = '{k}'"
+       for k in ("candidate", "continues", "references", "recurring_topic", "similar")},
+    "relations_low_confidence": "SELECT count(*) FROM analysis.relations WHERE evidence->>'confidence' = 'low'",
+    "replies_cross_conversation": "SELECT count(*) FROM analysis.reply_links WHERE conversation_id <> parent_conversation_id",
     "containers_started": "SELECT count(*) FROM analysis.containers",
     "containers_backfill_complete": "SELECT count(*) FROM analysis.containers WHERE backfill_complete",
     "backlog_phase_a": "SELECT count(*) FROM v_messages m JOIN analysis.containers c ON c.container_id = m.channel_id"

@@ -1,5 +1,5 @@
 """Derived structure for touched conversations (spec 2, sections 6.4 and 6.5): message vectors in Qdrant with the
-nightly backstops, multi-resolution subtopics, relations between conversations, and grounded titles.
+nightly backstops, multi-resolution subtopics and grounded titles. Relations are in relations.py.
 
 Graph steps re-embed member messages in memory in the spike's format (instructed, "name: text"), so the spike's
 thresholds carry over and no conversation-level vector outlives its messages. Qdrant holds one plain-text document
@@ -9,13 +9,10 @@ from __future__ import annotations
 
 import time
 from collections import Counter, defaultdict
-from dataclasses import dataclass
-from datetime import timedelta
-from typing import Any, Callable
+from typing import Callable
 
 import numpy as np
 import psycopg
-from psycopg.types.json import Jsonb
 
 from panoptibot.analysis import vectors as V
 from panoptibot.analysis.assign import JsonModel, Msg
@@ -26,11 +23,6 @@ GRAPH_TASK = "Given a chat message, retrieve earlier messages from the same conv
 SUBTOPIC_MIN = 12
 RESOLUTIONS = (0.02, 0.08, 0.2)
 KNN, KNN_MIN, KNN_WEIGHT = 3, 0.5, 0.5
-RELATION_MIN_SIZE = 3
-RELATED_COS = 0.35          # floor; the effective cut is the window's 95th percentile
-RELATION_WINDOW = timedelta(days=30)
-RELATIONS_PER_CONVERSATION = 2
-SESSION_GAP = timedelta(minutes=30)
 TITLE_MIN_SIZE = 3
 TITLE_SHOWN = 120
 TITLE_TEXT_MAX = 400
@@ -73,44 +65,6 @@ def subtopic_levels(ids: list[int], replies: dict[int, int], vecs: np.ndarray) -
                                         resolution_parameter=res, seed=0)
         levels.append(sorted((sorted(ids[v] for v in comm) for comm in part if len(comm) >= 3), key=lambda x: x[0]))
     return levels
-
-
-@dataclass(slots=True)
-class ConvInfo:
-    id: int
-    start: Any
-    end: Any
-    authors: frozenset[int]
-    centroid: np.ndarray
-
-
-def relation_pairs(convs: list[ConvInfo], mu: np.ndarray, touched: set[int]) -> list[tuple[str, int, int, float, int]]:
-    """The spike's relations: mean-centred centroid cosine, cut at max(0.35, the window's 95th percentile), at most
-    two per conversation, strongest first. `continues` when the two share participants and the later one starts
-    more than a session gap after the earlier one ends, otherwise `related_topic`. Only pairs touching `touched`."""
-    if len(convs) < 3:
-        return []
-    v = np.stack([c.centroid - mu for c in convs])
-    v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9
-    s = v @ v.T
-    cut = max(RELATED_COS, float(np.percentile(s[np.triu_indices(len(convs), 1)], 95)))
-    per: Counter = Counter()
-    out = []
-    pairs = sorted(((x, y) for x in range(len(convs)) for y in range(x + 1, len(convs))), key=lambda p: -s[p])
-    for x, y in pairs:
-        if s[x, y] < cut:
-            break
-        if per[x] >= RELATIONS_PER_CONVERSATION or per[y] >= RELATIONS_PER_CONVERSATION:
-            continue
-        a, b = sorted((convs[x], convs[y]), key=lambda c: c.start)
-        if a.id not in touched and b.id not in touched:
-            continue
-        shared = len(a.authors & b.authors)
-        kind = "continues" if shared and b.start - a.end > SESSION_GAP else "related_topic"
-        out.append((kind, a.id, b.id, round(float(s[x, y]), 3), shared))
-        per[x] += 1
-        per[y] += 1
-    return out
 
 
 # ---------------- database steps ----------------
@@ -211,51 +165,6 @@ async def write_subtopics(conn: psycopg.AsyncConnection, encode_graph: Encode, r
                     stats[f"subtopics_level{level}"] += 1
                 previous = current
             stats["conversations_with_subtopics"] += 1
-    return dict(stats)
-
-
-async def write_relations(conn: psycopg.AsyncConnection, encode_graph: Encode, run_id: int,
-                          conv_ids: list[int]) -> dict[str, int]:
-    """Relations for touched conversations against active conversations within 30 days of them, any container."""
-    touched = set(conv_ids)
-    spans = await (await conn.execute(
-        "SELECT a.conversation_id, min(m.created_at), max(m.created_at), count(*) FROM analysis.assignments a"
-        " JOIN v_messages m ON m.id = a.message_id JOIN analysis.conversations c ON c.id = a.conversation_id"
-        " WHERE c.status = 'active' GROUP BY 1 HAVING count(*) >= %s", (RELATION_MIN_SIZE,))).fetchall()
-    span = {c: (s, e) for c, s, e, _ in spans}
-    focus = sorted((span[c] for c in touched if c in span), key=lambda x: x[1])
-    stats: Counter = Counter()
-    # 30-day bins of touched conversations keep each window bounded during a long backfill
-    bins: list[list[tuple]] = []
-    for s, e in focus:
-        if bins and e - bins[-1][0][1] <= RELATION_WINDOW:
-            bins[-1].append((s, e))
-        else:
-            bins.append([(s, e)])
-    for b in bins:
-        lo, hi = min(x[0] for x in b) - RELATION_WINDOW, max(x[1] for x in b) + RELATION_WINDOW
-        window = [c for c, (s, e) in span.items() if e >= lo and s <= hi]
-        by_conv = await members(conn, window)
-        msgs = [m for c in window for m in by_conv.get(c, [])]
-        if not msgs:
-            continue
-        vecs = encode_graph([graph_text(m) for m in msgs])
-        infos, k = [], 0
-        for c in window:
-            ms = by_conv.get(c, [])
-            if len(ms) >= RELATION_MIN_SIZE:
-                infos.append(ConvInfo(c, ms[0].at, ms[-1].at, frozenset(m.author_id for m in ms),
-                                      vecs[k:k + len(ms)].mean(0)))
-            k += len(ms)
-        pairs = relation_pairs(infos, vecs.mean(0), touched & set(window))
-        async with conn.transaction():
-            await conn.execute("DELETE FROM analysis.relations WHERE origin = 'run' AND (a_id = ANY(%s) OR b_id = ANY(%s))",
-                               (sorted(touched & set(window)), sorted(touched & set(window))))
-            for kind, a, bb, score, shared in pairs:
-                await conn.execute(
-                    "INSERT INTO analysis.relations (a_id, b_id, kind, score, evidence, origin, run_id)"
-                    " VALUES (%s, %s, %s, %s, %s, 'run', %s)", (a, bb, kind, score, Jsonb({"shared_participants": shared}), run_id))
-                stats[f"relations_{kind}"] += 1
     return dict(stats)
 
 

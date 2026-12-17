@@ -1,4 +1,4 @@
-"""Spec 2, sections 6.4 and 6.5: vectors, subtopics, relations and titles. Synthetic messages, a tag-based fake
+"""Spec 2, sections 6.4 and 6.5: vectors, subtopics and titles. Synthetic messages, a tag-based fake
 encoder (one direction per leading tag) and an in-memory stand-in for Qdrant."""
 import re
 import unittest
@@ -48,21 +48,6 @@ class PureTest(unittest.TestCase):
             for g in groups:                                   # no group mixes the two threads
                 self.assertEqual(len({i % 2 for i in g}), 1)
         self.assertGreaterEqual(len(levels[1]), 2)
-
-    def test_relations(self) -> None:
-        t = datetime(2026, 12, 1, tzinfo=UTC)
-        h = timedelta(hours=1)
-        cents = encode(["a: x", "a: y", "b: x", "c: x", "d: x"])
-        convs = [D.ConvInfo(1, t, t + h, frozenset({1}), cents[0]),
-                 D.ConvInfo(2, t + 3 * h, t + 4 * h, frozenset({1, 2}), cents[1]),   # same topic, shared author, later
-                 D.ConvInfo(3, t, t + h, frozenset({3}), cents[2]),
-                 D.ConvInfo(4, t, t + h, frozenset({4}), cents[3]),
-                 D.ConvInfo(5, t, t + h, frozenset({5}), cents[4])]
-        mu = cents.mean(0)
-        self.assertEqual([p[:3] for p in D.relation_pairs(convs, mu, {1, 2})], [("continues", 1, 2)])
-        self.assertEqual(D.relation_pairs(convs, mu, {3}), [])
-        convs[1].authors = frozenset({2})
-        self.assertEqual([p[:3] for p in D.relation_pairs(convs, mu, {2})], [("related_topic", 1, 2)])
 
 
 class TitleModel:
@@ -132,33 +117,6 @@ class DeriveDbTest(PipelineFixture):
         self.assertEqual(await rows(self.conn, "SELECT title, text_stale FROM analysis.conversations WHERE id = %s",
                                     touched[0]), [(None, True)])
         self.assertEqual(await D.touched_conversations(self.conn), touched)
-
-    async def test_relations_link_touched_conversations_only(self) -> None:
-        for mid, text in ((1, "a: x"), (2, "a: y"), (3, "a: z"), (100, "b: x"), (101, "b: y"), (102, "b: z"),
-                          (200, "c: x"), (201, "c: y"), (202, "c: z"), (300, "a: again"), (301, "a: more"),
-                          (302, "a: end")):
-            await self.post(mid, text)
-        run_id = await self.assign_all(SplitByGap())
-        touched = await D.touched_conversations(self.conn)
-        stats = await D.write_relations(self.conn, encode, run_id, touched)
-        self.assertEqual(stats, {"relations_continues": 1})
-        self.assertEqual(await rows(self.conn, "SELECT kind, evidence->>'shared_participants' FROM analysis.relations"),
-                         [("continues", "1")])
-
-
-class SplitByGap(TagModel):
-    """Joins a dialogue only when the previous message is less than 30 minutes earlier and has the same tag."""
-
-    async def json(self, prompt, schema, *, think, max_tokens):
-        import json as _json
-        target = _json.loads(prompt.split("## Target utterance\n", 1)[1].split("\n\n## Subsequent", 1)[0])
-        dialogues = _json.loads(prompt.split("## Previous dialogues\n", 1)[1].split("\n\n## ", 1)[0])
-        for d in dialogues:
-            last = d["utterances"][-1]
-            if (datetime.fromisoformat(target["timestamp"]) - datetime.fromisoformat(last["timestamp"])
-                    < timedelta(minutes=30) and last["message"].split(":")[0] == target["message"].split(":")[0]):
-                return {"is_new_dialogue": False, "dialogue_id": d["dialogue_id"], "reason": ""}
-        return {"is_new_dialogue": True, "dialogue_id": "", "reason": ""}
 
 
 if __name__ == "__main__":
