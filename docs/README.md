@@ -11,10 +11,11 @@
 - Specs, one per stage of 2.0 ([all specs and plans](superpowers/)):
   1. Foundation: [spec](superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md),
      [plan](superpowers/plans/2026-12-09-panoptibot-2-foundation.md). Implemented, tested, and deployed on the bot host (2026-12-10).
-  2. Analysis core: conversations, lore evolution, chronicle, culture atlas, the model program. Not written; its
-     starting decisions are in [spec 1, section 11](superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md#11-carried-into-spec-2-decided-2026-12-09-binding-input),
-     the [disentanglement spike](../experiments/disentangle/README.md) and the proposed
-     [roadmap](superpowers/plans/2026-12-16-analysis-core-roadmap.md).
+  2. Analysis core: the conversation graph and admin `/recall`:
+     [spec](superpowers/specs/2026-12-17-panoptibot-2-analysis-core-design.md), from the accepted
+     [roadmap](superpowers/plans/2026-12-16-analysis-core-roadmap.md) and the
+     [disentanglement spike](../experiments/disentangle/README.md). Being implemented. Chronicle, Lore Evolution
+     and Culture Atlas get their own product designs later.
   3. Public surface: The Weekly Observer, recall, time capsule. Not written.
 - Analysis methods, models and evaluation: measured so far only in the experimental spike. Production pages come
   with spec 2, holding only measured results.

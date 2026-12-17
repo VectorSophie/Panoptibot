@@ -1,6 +1,8 @@
 # Panoptibot 2.0 analysis core: roadmap
 
-Status: proposal for review, 2026-12-16. It comes before the spec 2 analysis core spec and its implementation plan,
+Status: accepted 2026-12-17. The admins' answers to section 6 and the binding design are in
+[spec 2](../specs/2026-12-17-panoptibot-2-analysis-core-design.md), which governs where the two differ. Written
+2026-12-16, before that spec,
 and it turns the [disentanglement spike](../../../experiments/disentangle/README.md) into an order of work. Inputs:
 [spec 1, section 11](../specs/2026-12-09-panoptibot-2-foundation-design.md#11-carried-into-spec-2-decided-2026-12-09-binding-input),
 the spike's results and architecture recommendation, and the decisions taken on reviewing them (below).
