@@ -139,7 +139,8 @@ class Decision:
 
 
 class JsonModel(Protocol):
-    async def json(self, prompt: str, schema: dict, *, think: bool, max_tokens: int) -> dict | None: ...
+    async def json(self, prompt: str, schema: dict, *, think: bool, max_tokens: int,
+                   temperature: float = 0.0) -> dict | None: ...
 
 
 def memory(state: State, target: Msg, window: set[ConvKey], *, k_participant: int = MEMORY_PARTICIPANT_K,

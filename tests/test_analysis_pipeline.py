@@ -46,8 +46,8 @@ async def rows(conn, query, *params):
     return await (await conn.execute(query, params)).fetchall()
 
 
-@requires_db
-class PipelineTest(unittest.IsolatedAsyncioTestCase):
+class PipelineFixture(unittest.IsolatedAsyncioTestCase):
+    """A fresh database with one channel and the restricted role; tests post synthetic messages."""
     async def asyncSetUp(self) -> None:
         self._role = analysis_role()
         role = await self._role.__aenter__()
@@ -65,9 +65,9 @@ class PipelineTest(unittest.IsolatedAsyncioTestCase):
         await self._db.__aexit__(None, None, None)
         await self._role.__aexit__(None, None, None)
 
-    async def post(self, mid: int, text: str, author=ANN, reply_to: int | None = None) -> None:
-        m = replace(make_message(mid, author=author, content=text), created_at=BASE + timedelta(minutes=mid),
-                    reply_to_id=reply_to)
+    async def post(self, mid: int, text: str, author=ANN, reply_to: int | None = None, channel: int = CHANNEL.id) -> None:
+        m = replace(make_message(mid, author=author, content=text, channel_id=channel),
+                    created_at=BASE + timedelta(minutes=mid), reply_to_id=reply_to)
         await store.upsert_message(self.admin, m, gate_open=True, source="live")
 
     async def run_stream(self, model, **kw) -> tuple[int, P.Tally, bool]:
@@ -83,6 +83,10 @@ class PipelineTest(unittest.IsolatedAsyncioTestCase):
             out.setdefault(cid, set()).add(mid)
         return out
 
+
+
+@requires_db
+class PipelineTest(PipelineFixture):
     async def test_stream_assigns_resumes_and_flips_ambient_seed(self) -> None:
         for mid, text, who in ((1, "lol", ANN), (2, "a: first", BEN), (3, "b: other", ANN), (4, "a: second", ANN),
                                (5, "b: more", BEN)):
@@ -159,6 +163,38 @@ class PipelineTest(unittest.IsolatedAsyncioTestCase):
                          [(conv_a, conv_b, "rebuild")])
         self.assertEqual(await rows(self.conn, "SELECT status FROM analysis.conversations WHERE id = %s", conv_b),
                          [("retired",)])
+
+    async def test_backfill_phase_b_seam_rebuild_and_autostart(self) -> None:
+        for mid, text in ((1, "a: old"), (2, "b: old"), (3, "b: old"), (4, "a: new"), (5, "c: new"), (6, "a: new")):
+            await self.post(mid, text)
+        model = TagModel()
+        run_id = await S.begin_run(self.conn, "backfill", config={})
+        await P.start_container(self.conn, CHANNEL.id, BASE + timedelta(minutes=4))        # phase A from message 4
+        self.assertEqual(await rows(self.conn, "SELECT assigned_through, seam_id, backfill_complete"
+                                               " FROM analysis.containers"), [(3, 3, False)])
+        self.assertTrue(await P.stream(self.conn, model, run_id, CHANNEL.id, P.Tally()))
+        self.assertEqual(sorted(map(sorted, (await self.groups()).values())), [[4, 6], [5]])
+        conv_new_a = (await rows(self.conn, "SELECT conversation_id FROM analysis.assignments WHERE message_id = 4"))[0][0]
+        self.assertTrue(await P.stream(self.conn, model, run_id, CHANNEL.id, P.Tally(), phase="b"))
+        self.assertEqual(sorted(map(sorted, (await self.groups()).values())), [[1], [2, 3], [4, 6], [5]])
+        stats = await P.seam(self.conn, model, run_id, CHANNEL.id, P.Tally())
+        # the conversation that crossed the seam joins up; the phase-A-only id is retired with lineage
+        self.assertEqual(sorted(map(sorted, (await self.groups()).values())), [[1, 4, 6], [2, 3], [5]])
+        self.assertEqual(stats["retired"], 1)
+        self.assertEqual(await rows(self.conn, "SELECT predecessor_id FROM analysis.lineage"), [(conv_new_a,)])
+        self.assertEqual(await rows(self.conn, "SELECT backfill_complete FROM analysis.containers"), [(True,)])
+        # a channel created after the backfill started is picked up from its first message; old ones are not
+        new_channel = replace(CHANNEL, id=300, name="new")
+        await store.upsert_channel(self.admin, new_channel, in_scope=True)
+        await self.post(10, "d: fresh", channel=300)
+        await self.admin.execute("UPDATE analysis.containers SET started_at = %s", (BASE + timedelta(minutes=5),))
+        self.assertEqual(await P.autostart(self.conn), 1)
+        self.assertEqual(await rows(self.conn, "SELECT container_id, assigned_through, backfill_complete"
+                                               " FROM analysis.containers ORDER BY 1"), [(100, 6, True), (300, 0, True)])
+
+    async def test_nothing_starts_before_a_backfill(self) -> None:
+        await self.post(1, "a: x")
+        self.assertEqual(await P.autostart(self.conn), 0)
 
     async def test_housekeeping_expires_reasons_and_removes_empty_conversations(self) -> None:
         await self.post(1, "a: x")

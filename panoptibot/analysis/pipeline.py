@@ -19,9 +19,18 @@ from psycopg.types.json import Jsonb
 
 from panoptibot.analysis import assign as A
 from panoptibot.analysis.assign import Decision, Msg, State
+from panoptibot.analysis.store import lock_sources
 
 RECONCILE_DAYS = 30
 REASON_DAYS = 30
+CHUNK = 1000          # targets fetched per query; state carries across chunks
+SEAM_REBUILD = 200    # phase A messages rebuilt when phase B reaches the seam
+CURSOR_SQL = {
+    "a": "UPDATE analysis.containers SET assigned_through = GREATEST(assigned_through, %s), last_run_id = %s,"
+         " updated_at = now() WHERE container_id = %s",
+    "b": "UPDATE analysis.containers SET backfill_through = GREATEST(backfill_through, %s), last_run_id = %s,"
+         " updated_at = now() WHERE container_id = %s",
+}
 
 MSG_SQL = """SELECT m.id, m.channel_id, m.author_id, u.display_name AS author_name, m.created_at,
                     COALESCE(m.content, '') AS text,
@@ -56,10 +65,11 @@ async def names(conn: psycopg.AsyncConnection) -> dict[int, str]:
 
 
 async def messages(conn: psycopg.AsyncConnection, container: int, *, after: int | None, until: datetime | None = None,
-                   limit: int | None = None) -> list[Msg]:
+                   upto: int | None = None, limit: int | None = None) -> list[Msg]:
     rows = await (await conn.execute(
         MSG_SQL + " WHERE m.channel_id = %s AND m.id > %s AND (%s::timestamptz IS NULL OR m.created_at < %s)"
-        " ORDER BY m.id LIMIT %s", (container, after or 0, until, until, limit))).fetchall()
+        " AND (%s::bigint IS NULL OR m.id <= %s) ORDER BY m.id LIMIT %s",
+        (container, after or 0, until, until, upto, upto, limit))).fetchall()
     return [_msg(r) for r in rows]
 
 
@@ -133,15 +143,18 @@ async def ensure_parent(conn: psycopg.AsyncConnection, state: State, m: Msg) -> 
 
 
 async def write(conn: psycopg.AsyncConnection, run_id: int, state: State, d: Decision, *,
-                cursor_container: int | None = None) -> bool:
+                cursor_container: int | None = None, phase: str = "a") -> bool:
     """One decision in one transaction. Returns False when the insert guard skipped it (message no longer visible)."""
     async with conn.transaction():
         if d.conversation < 0:
             cid = (await (await conn.execute(
-                "INSERT INTO analysis.conversations (container_id, run_id) VALUES (%s, %s) RETURNING id",
+                "INSERT INTO analysis.conversations (container_id, run_id, text_stale) VALUES (%s, %s, true) RETURNING id",
                 (state.members[d.conversation][-1].container_id, run_id))).fetchone())[0]
             state.rename(d.conversation, cid)
             d.conversation = cid
+        else:  # membership changed: subtopics, relations and text are recomputed by the derive steps
+            await conn.execute("UPDATE analysis.conversations SET text_stale = true, updated_at = now()"
+                               " WHERE id = %s AND NOT text_stale", (d.conversation,))
         if d.seed_no_longer_ambient is not None:
             await conn.execute("UPDATE analysis.assignments SET decision = 'new' WHERE message_id = %s"
                                " AND decision = 'ambient'", (d.seed_no_longer_ambient,))
@@ -153,40 +166,76 @@ async def write(conn: psycopg.AsyncConnection, run_id: int, state: State, d: Dec
             " assigned_at = now() WHERE analysis.assignments.pinned_by IS NULL",
             (d.message_id, d.conversation, d.decision, Jsonb(d.evidence), d.flags, d.reason or None, run_id))
         if cursor_container is not None:
-            await conn.execute(
-                "UPDATE analysis.containers SET assigned_through = GREATEST(assigned_through, %s), last_run_id = %s,"
-                " updated_at = now() WHERE container_id = %s", (d.message_id, run_id, cursor_container))
+            await conn.execute(CURSOR_SQL[phase], (d.message_id, run_id, cursor_container))
         return cur.rowcount == 1 or bool(d.evidence.get("pinned"))
 
 
 async def stream(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int, container: int, tally: Tally, *,
-                 until: datetime | None = None, deadline: float | None = None) -> bool:
-    """Assign the container's messages after its cursor (up to `until`). Returns True when it reached the end,
+                 phase: str = "a", deadline: float | None = None) -> bool:
+    """Assign the container's messages after its cursor: phase "a" runs from the seam to the newest message, phase
+    "b" (backfill of older history) from the oldest message up to the seam. Returns True when it reached the end,
     False when it stopped at `deadline` (monotonic seconds); the cursor makes the next run continue."""
-    cursor = (await (await conn.execute("SELECT assigned_through FROM analysis.containers WHERE container_id = %s",
-                                        (container,))).fetchone())[0]
-    targets = await messages(conn, container, after=cursor, until=until)
-    if not targets:
-        return True
-    lookahead = await messages(conn, container, after=targets[-1].id, limit=A.W_SUBS)
-    allm = targets + lookahead
+    cursor, back, seam = await (await conn.execute(
+        "SELECT assigned_through, backfill_through, seam_id FROM analysis.containers WHERE container_id = %s",
+        (container,))).fetchone()
+    if phase == "b":
+        cursor, upto = back, seam
+    else:
+        upto = None
     member_names = await names(conn)
-    state = await load_state(conn, container, targets[0].id, targets[0].at, pinned_from=targets[0].id)
-    for i, m in enumerate(targets):
-        if deadline is not None and time.monotonic() > deadline:
-            return False
-        parent = await ensure_parent(conn, state, m)
-        d = await A.assign(model, state, m, allm[i + 1:i + 1 + A.W_SUBS], member_names, parent)
-        tally.decision(d, await write(conn, run_id, state, d, cursor_container=container))
-    return True
+    state: State | None = None
+    while True:
+        targets = await messages(conn, container, after=cursor, upto=upto, limit=CHUNK)
+        if not targets:
+            return True
+        allm = targets + await messages(conn, container, after=targets[-1].id, limit=A.W_SUBS)
+        if state is None:
+            state = await load_state(conn, container, targets[0].id, targets[0].at, pinned_from=targets[0].id)
+        for i, m in enumerate(targets):
+            if deadline is not None and time.monotonic() > deadline:
+                return False
+            parent = await ensure_parent(conn, state, m)
+            d = await A.assign(model, state, m, allm[i + 1:i + 1 + A.W_SUBS], member_names, parent)
+            tally.decision(d, await write(conn, run_id, state, d, cursor_container=container, phase=phase))
+        cursor = targets[-1].id
 
 
 async def start_container(conn: psycopg.AsyncConnection, container: int, since: datetime) -> None:
-    """Begin assigning a container at `since` (cold: nothing before it is assigned). No-op if already started."""
+    """Begin assigning a container at `since` (cold, phase A); older messages are left to backfill phase B.
+    No-op if already started."""
     await conn.execute(
-        "INSERT INTO analysis.containers (container_id, assigned_through) VALUES (%s,"
-        " COALESCE((SELECT max(id) FROM v_messages WHERE channel_id = %s AND created_at < %s), 0))"
-        " ON CONFLICT (container_id) DO NOTHING", (container, container, since))
+        "INSERT INTO analysis.containers (container_id, assigned_through, seam_id, backfill_complete)"
+        " SELECT %s, s, s, s = 0 FROM (SELECT COALESCE(max(id), 0) AS s FROM v_messages"
+        " WHERE channel_id = %s AND created_at < %s) x ON CONFLICT (container_id) DO NOTHING",
+        (container, container, since))
+
+
+async def autostart(conn: psycopg.AsyncConnection) -> int:
+    """Start containers that appeared after the backfill began (new channels and threads): they have no history
+    older than the analysis, so they start at their first message and need no phase B. Before any container is
+    started (no backfill yet), nothing starts on its own."""
+    cur = await conn.execute(
+        "INSERT INTO analysis.containers (container_id, assigned_through, seam_id, backfill_complete)"
+        " SELECT m.channel_id, 0, 0, true FROM v_messages m GROUP BY m.channel_id"
+        " HAVING min(m.created_at) > (SELECT min(started_at) FROM analysis.containers)"
+        " ON CONFLICT (container_id) DO NOTHING")
+    return cur.rowcount
+
+
+async def seam(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int, container: int,
+               tally: Tally) -> dict[str, int]:
+    """After phase B reaches the seam, rebuild phase A's first SEAM_REBUILD messages so conversations crossing it
+    join up, then mark the container's backfill complete."""
+    (seam_id,) = await (await conn.execute("SELECT seam_id FROM analysis.containers WHERE container_id = %s",
+                                           (container,))).fetchone()
+    first = await messages(conn, container, after=seam_id, limit=SEAM_REBUILD + 1)
+    stats: dict[str, int] = {}
+    if first:
+        until = first[-1].at if len(first) > SEAM_REBUILD else first[-1].at + timedelta(microseconds=1)
+        stats = await rebuild(conn, model, run_id, container, first[0].at, until, tally)
+    await conn.execute("UPDATE analysis.containers SET backfill_complete = true, updated_at = now()"
+                       " WHERE container_id = %s", (container,))
+    return stats
 
 
 async def reconcile(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int, tally: Tally) -> None:
@@ -260,14 +309,15 @@ async def rebuild(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int
     inherit = match_ids(new, old, frozenset(d.message_id for d in decisions if d.evidence.get("pinned")))
     stats = Counter()
     async with conn.transaction():
-        visible = set(await _lock(conn, ids))
+        visible = set(await lock_sources(conn, ids))
         await conn.execute("DELETE FROM analysis.assignments WHERE message_id = ANY(%s) AND pinned_by IS NULL", (ids,))
         real: dict[int, int] = dict(inherit)
         for d in decisions:
             k = d.conversation
             if k < 0 and k not in real:
                 real[k] = (await (await conn.execute(
-                    "INSERT INTO analysis.conversations (container_id, run_id) VALUES (%s, %s) RETURNING id",
+                    "INSERT INTO analysis.conversations (container_id, run_id, text_stale) VALUES (%s, %s, true)"
+                    " RETURNING id",
                     (container, run_id))).fetchone())[0]
                 stats["new_conversations"] += 1
             cid = real.get(k, k)
@@ -288,19 +338,17 @@ async def rebuild(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int
                     "INSERT INTO analysis.lineage (conversation_id, predecessor_id, kind, run_id)"
                     " VALUES (%s, %s, 'rebuild', %s) ON CONFLICT DO NOTHING", (n, o, run_id))
                 stats["lineage_rows"] += 1
-        retired = await conn.execute(
-            "UPDATE analysis.conversations c SET status = 'retired', updated_at = now(), run_id = %s"
+        retired = [r for (r,) in await (await conn.execute(
+            "UPDATE analysis.conversations c SET status = 'retired', text_stale = false, updated_at = now(), run_id = %s"
             " WHERE c.id = ANY(%s) AND c.status = 'active'"
-            " AND NOT EXISTS (SELECT 1 FROM analysis.assignments a WHERE a.conversation_id = c.id)",
-            (run_id, list(set(old.values()))))
-        stats["retired"] = retired.rowcount
+            " AND NOT EXISTS (SELECT 1 FROM analysis.assignments a WHERE a.conversation_id = c.id) RETURNING c.id",
+            (run_id, list(set(old.values()))))).fetchall()]
+        await conn.execute("DELETE FROM analysis.relations WHERE origin = 'run' AND (a_id = ANY(%s) OR b_id = ANY(%s))",
+                           (retired, retired))
+        stats["retired"] = len(retired)
         await conn.execute("UPDATE analysis.conversations SET text_stale = true, updated_at = now()"
-                           " WHERE id = ANY(%s)", (list(set(real.values()) | set(old.values())),))
+                           " WHERE id = ANY(%s) AND status = 'active'", (list(set(real.values()) | set(old.values())),))
     return dict(stats)
-
-
-async def _lock(conn: psycopg.AsyncConnection, ids: list[int]) -> list[int]:
-    return list((await (await conn.execute("SELECT analysis.lock_sources(%s::bigint[])", (ids,))).fetchone())[0])
 
 
 async def housekeeping(conn: psycopg.AsyncConnection, run_id: int) -> dict[str, int]:
