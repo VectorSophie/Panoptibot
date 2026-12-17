@@ -3,7 +3,8 @@ with its default configuration (window, conversation memory, rendering), over pi
 by runtime code.
 
   python prod_check.py irc [--files N]       IRC test, pooled exact-match F1 (gate: >= 55.6)
-  python prod_check.py discord-sample3       explicit-reply retention bins and ARI vs the spike's Qwen4 run (diagnostic)
+  python prod_check.py discord-SAMPLE        a pinned sample (sample1..3): explicit-reply retention next to the spike's
+                                             Qwen4 run (316/324 on sample3) and ARI against it (diagnostic)
 
 Run under gpuq with llama-swap serving Qwen4 (PB_LLM_ENDPOINT, PB_LLM_CONCURRENCY). The panoptibot checkout must be
 importable (PYTHONPATH). Decisions go to results/prod/ (IRC) or private/ (Discord, 0600); stdout has counts only.
@@ -100,48 +101,55 @@ async def irc(files: int) -> None:
                      | {"pass": out["gate"]["pass"], "files": len(data), "messages": len(ids)} | out["stats"]))
 
 
-async def discord_sample3() -> None:
-    f = next(x for x in load_dataset("discord") if x["name"] == "sample3")
-    msgs = f["messages"]
-    t0 = time.time()
-    async with LLM(ENDPOINT, MODEL, concurrency=CONCURRENCY) as llm:
-        dec = await run_file(llm, f, 0, len(msgs), mentions=True)
+def reply_bins(msgs: list[dict], conv: dict[int, int]) -> dict[str, str]:
+    """Explicit replies kept in their parent's conversation, binned as in the spike's reply_check.py."""
     bins = {"all": [0, 0], "parent 41-200 back": [0, 0], "parent >200 back": [0, 0], "across a >6 h gap": [0, 0]}
     for i, m in enumerate(msgs):
         p = m.get("reply_to")
-        if p is None or i not in dec or p not in dec:
+        if p is None or i not in conv or p not in conv:
             continue
-        kept = dec[i]["conversation"] == dec[p]["conversation"]
+        kept = conv[i] == conv[p]
         keys = ["all"] + (["parent 41-200 back"] if 40 < i - p <= 200 else []) + (["parent >200 back"] if i - p > 200 else [])
         keys += ["across a >6 h gap"] if any(msgs[k]["t"] - msgs[k - 1]["t"] > GAP for k in range(p + 1, i + 1)) else []
         for k in keys:
             bins[k][0] += kept
             bins[k][1] += 1
-    spike = json.loads((PRIVATE_DIR / "llm.Qwen4-35B-A3B.discord.prev40.subs5.think.json").read_text())["decisions"]["sample3"]
+    return {k: f"{a}/{b}" for k, (a, b) in bins.items()}
+
+
+async def discord_sample(name: str) -> None:
+    """A pinned Discord sample (no gold): reply retention and ARI against the spike's Qwen4 thinking run."""
+    f = next(x for x in load_dataset("discord") if x["name"] == name)
+    msgs = f["messages"]
+    t0 = time.time()
+    async with LLM(ENDPOINT, MODEL, concurrency=CONCURRENCY) as llm:
+        dec = await run_file(llm, f, 0, len(msgs), mentions=True)
+    spike = json.loads((PRIVATE_DIR / "llm.Qwen4-35B-A3B.discord.prev40.subs5.think.json").read_text())["decisions"][name]
+    spike_conv = {int(i): v["dialogue"] for i, v in spike.items()}
     ids = sorted(dec)
     ours = clusters_from_links(ids, links_of(dec))
-    theirs_dec = {int(i): {"conversation": v["dialogue"]} for i, v in spike.items()}
-    theirs = clusters_from_links(ids, links_of(theirs_dec))
+    theirs = clusters_from_links(ids, links_of({i: {"conversation": c} for i, c in spike_conv.items()}))
     out = provenance(llm, time.time() - t0) | {
-        "dataset": "discord/sample3", "messages": len(ids), "reply_retention": {k: f"{a}/{b}" for k, (a, b) in bins.items()},
-        "reference_spike_qwen4": {"all": "316/324", "parent 41-200 back": "0/4", "parent >200 back": "0/3",
-                                  "across a >6 h gap": "1/5"},
+        "dataset": f"discord/{name}", "messages": len(ids),
+        "reply_retention": reply_bins(msgs, {i: v["conversation"] for i, v in dec.items()}),
+        "reply_retention_spike_qwen4": reply_bins(msgs, spike_conv),
         "ari_vs_spike_qwen4": 100 * ari(ours, theirs),
         "conversations": len({v["conversation"] for v in dec.values()}),
+        "conversations_spike_qwen4": len(set(spike_conv.values())),
         "historical_choices": sum(v["historical"] for v in dec.values()),
         "flags": {k: sum(k in v["flags"] for v in dec.values()) for k in ("reply_elsewhere", "schema_retry")},
         "decisions": {str(i): v for i, v in dec.items()}}
-    path = PRIVATE_DIR / f"prod.sample3.{out['code_version'][:8]}.json"   # reasons quote private content
+    path = PRIVATE_DIR / f"prod.{name}.{out['code_version'][:8]}.json"   # reasons quote private content
     path.write_text(json.dumps(out, ensure_ascii=False, default=float))
     path.chmod(0o600)
-    print(json.dumps({k: v for k, v in out.items() if k != "decisions" and k != "config"}, default=float))
+    print(json.dumps({k: v for k, v in out.items() if k not in ("decisions", "config")}, default=float))
 
 
 if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "irc":
         asyncio.run(irc(int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[2] == "--files" else 0))
-    elif cmd == "discord-sample3":
-        asyncio.run(discord_sample3())
+    elif cmd.startswith("discord-"):
+        asyncio.run(discord_sample(cmd.removeprefix("discord-")))
     else:
         raise SystemExit(__doc__)
