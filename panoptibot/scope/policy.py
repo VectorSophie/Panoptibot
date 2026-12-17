@@ -95,6 +95,8 @@ def render_policy(scope: Scope) -> str:
             "aren't unlearned before then).",
             "**Deleting a message** removes it from Panoptibot immediately if the bot is online, "
             "otherwise within a week.",
+            "**Derived data:** conversation groupings, titles and search entries made from messages are "
+            "deleted or regenerated along with those messages.",
             "**Opt out any time:** `/privacy optout` purges the text of everything you wrote and "
             "removes you from all per-person features. `/privacy optin` reverses it.",
             f"Text collection starts {notice}.",

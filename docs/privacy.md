@@ -37,5 +37,13 @@ untrained; it is replaced at the next retrain.
 
 **Deleted messages** are removed within one weekly verify cycle, or immediately if the bot sees the delete.
 
+**Derived data** (spec 2, being built). Panoptibot groups messages into conversations and keeps titles,
+short descriptions and search vectors made from them. These follow the messages they came from: when a message is
+deleted, withheld after an opt-out, or its channel leaves scope, its derived rows are removed in the same database
+transaction that purges its text, the titles and model explanations of its conversation are cleared, and its search
+vector is deleted within minutes. An edit clears what was generated from the old text and it is regenerated the
+next night. Model explanations are deleted after 30 days in any case, and the models' internal reasoning is never
+stored.
+
 **One enforcement point.** Analysis, search indexing and training read only filtered database views that apply
 all of the above. The read-only account used for training can read nothing else.
