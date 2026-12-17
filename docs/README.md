@@ -15,7 +15,8 @@
      [spec](superpowers/specs/2026-12-17-panoptibot-2-analysis-core-design.md), from the accepted
      [roadmap](superpowers/plans/2026-12-16-analysis-core-roadmap.md) and the
      [disentanglement spike](../experiments/disentangle/README.md). Being implemented. Chronicle, Lore Evolution
-     and Culture Atlas get their own product designs later.
+     and Culture Atlas get their own product designs later. Stage 1 [plan](superpowers/plans/2026-12-17-analysis-core-stage-1.md):
+     implemented, not deployed.
   3. Public surface: The Weekly Observer, recall, time capsule. Not written.
 - Analysis methods, models and evaluation: measured so far only in the experimental spike. Production pages come
   with spec 2, holding only measured results.
