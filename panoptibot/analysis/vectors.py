@@ -32,6 +32,63 @@ def delete_points(url: str, api_key: str, ids: list[int]) -> None:
             raise
 
 
+def qdrant(url: str, api_key: str, method: str, path: str, body: dict | None = None) -> dict:
+    request = urllib.request.Request(
+        f"{url}/collections/{COLLECTION}{path}", data=None if body is None else json.dumps(body).encode(),
+        headers={"api-key": api_key, "Content-Type": "application/json"}, method=method)
+    with urllib.request.urlopen(request, timeout=120) as response:
+        return json.loads(response.read() or b"{}")
+
+
+def ensure_collection(url: str, api_key: str, dim: int) -> None:
+    """Create pb_messages (cosine) when missing, with payload indexes for container and conversation filters."""
+    try:
+        qdrant(url, api_key, "GET", "")
+        return
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+    qdrant(url, api_key, "PUT", "", {"vectors": {"size": dim, "distance": "Cosine"}})
+    for field in ("container", "conversation"):
+        qdrant(url, api_key, "PUT", "/index?wait=true", {"field_name": field, "field_schema": "integer"})
+
+
+def upsert_points(url: str, api_key: str, points: list[dict]) -> None:
+    """points: {"id": message id, "vector": [...], "payload": {"container", "conversation", "t"}}; ids only."""
+    qdrant(url, api_key, "PUT", "/points?wait=true", {"points": points})
+
+
+def point_ids(url: str, api_key: str, container: int | None = None) -> set[int]:
+    out: set[int] = set()
+    body: dict = {"limit": 10000, "with_payload": False, "with_vector": False}
+    if container is not None:
+        body["filter"] = {"must": [{"key": "container", "match": {"value": container}}]}
+    try:
+        while True:
+            result = qdrant(url, api_key, "POST", "/points/scroll", body)["result"]
+            out.update(int(p["id"]) for p in result["points"])
+            if result.get("next_page_offset") is None:
+                return out
+            body["offset"] = result["next_page_offset"]
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return out
+        raise
+
+
+def vectors_of(url: str, api_key: str, ids: list[int]) -> dict[int, list[float]]:
+    out: dict[int, list[float]] = {}
+    for k in range(0, len(ids), 1000):
+        result = qdrant(url, api_key, "POST", "/points", {"ids": ids[k:k + 1000], "with_vector": True,
+                                                         "with_payload": False})["result"]
+        out.update({int(p["id"]): p["vector"] for p in result})
+    return out
+
+
+def set_conversation(url: str, api_key: str, conversation: int, ids: list[int]) -> None:
+    qdrant(url, api_key, "POST", "/points/payload?wait=true", {"payload": {"conversation": conversation}, "points": ids})
+
+
 async def drain_vector_purge(db: Database, delete: Callable[[list[int]], None]) -> int:
     """Delete queued points in batches, removing each batch from the queue only after Qdrant confirmed it."""
     total = 0

@@ -5,4 +5,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=%h/panoptibot
-ExecStart=%h/.local/bin/uv run --frozen panoptibot-analysis nightly
+# gpuq (for GPU_RUN) and uv live in ~/.local/bin
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/uv run --frozen --no-dev --extra analysis panoptibot-analysis nightly
+TimeoutStartSec=8h

@@ -1,29 +1,199 @@
-"""panoptibot-analysis: the analysis pipeline on the GPU host (spec 2).
+"""panoptibot-analysis: the analysis pipeline on the GPU host (spec 2, section 6).
 
-  panoptibot-analysis check     the role's privileges and Qdrant, from this host
-  panoptibot-analysis nightly   one nightly run (stage 1: records an empty run)
+  panoptibot-analysis check                          role privileges, Qdrant and the LLM endpoint, from this host
+  panoptibot-analysis nightly [--budget H]           reconcile 30 days, assign new messages of started containers
+  panoptibot-analysis backfill --budget H [--container ID ...] [--phase-a-days N]
+                                                     start containers, then phase A, phase B and the seam rebuild
+  panoptibot-analysis rebuild --container ID --since DATE [--until DATE]
+  panoptibot-analysis derive --run ID                vectors, subtopics, relations (GPU; started by the runs above)
 
-Env (ANALYSIS_ENV_FILE, default .env.analysis): ANALYSIS_DATABASE_URL, QDRANT_URL, QDRANT_API_KEY.
-Prints counts and ids only.
+Nothing is assigned until `backfill` starts a container; `nightly` then keeps it current. Validate on a bounded
+window first (one --container with a small --phase-a-days) before an unrestricted backfill.
+
+Every run then derives: the GPU steps as a separate job (GPU_RUN, e.g. "gpuq -L pb-derive -G 1", so no GPU is held
+while the LLM assigns; in-process when unset), then titles through the LLM.
+
+Env (ANALYSIS_ENV_FILE, default .env.analysis): ANALYSIS_DATABASE_URL, QDRANT_URL, QDRANT_API_KEY, LLM_ENDPOINT
+(llama-swap, .../v1), LLM_MODEL, LLM_CONCURRENCY, CONTAINER_CONCURRENCY, GPU_RUN, HF_HOME. Prints counts and ids only.
 """
+from __future__ import annotations
+
+import argparse
 import asyncio
+import json
 import os
+import shlex
+import subprocess
 import sys
+import time
 import urllib.request
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 from dotenv import load_dotenv
 
+from panoptibot.analysis import derive as D
+from panoptibot.analysis import pipeline as P
+from panoptibot.analysis.llm import LLM
 from panoptibot.analysis.store import begin_run, finish_run
 
-PIPELINE_STAGES: list[str] = []  # stage 2 adds assignment, embedding, assembly, subtopics, titles
+
+def env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default)
 
 
-async def nightly(url: str) -> int:
+def _llama_swap(path: str, method: str = "GET") -> bytes:
+    root = env("LLM_ENDPOINT").removesuffix("/").removesuffix("/v1")
+    with urllib.request.urlopen(urllib.request.Request(root + path, method=method), timeout=30) as r:
+        return r.read()
+
+
+def model_loaded(model: str) -> bool:
+    try:
+        return any(m.get("model") == model for m in json.loads(_llama_swap("/running")).get("running", []))
+    except (OSError, ValueError):
+        return False
+
+
+async def _streams(url: str, llm: LLM, run_id: int, tally: P.Tally, containers: list[int], phase: str,
+                   deadline: float) -> list[int]:
+    """Stream containers concurrently, one connection each; returns those not finished by the deadline."""
+    sem = asyncio.Semaphore(int(env("CONTAINER_CONCURRENCY", "4")))
+
+    async def one(container: int) -> int | None:
+        async with sem:
+            if time.monotonic() > deadline:
+                return container
+            async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+                done = await P.stream(conn, llm, run_id, container, tally, phase=phase, deadline=deadline)
+                return None if done else container
+
+    return [c for c in await asyncio.gather(*map(one, containers)) if c is not None]
+
+
+async def _started(conn: psycopg.AsyncConnection) -> list[int]:
+    return [c for (c,) in await (await conn.execute(
+        "SELECT container_id FROM analysis.containers ORDER BY container_id")).fetchall()]
+
+
+async def nightly_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
+    started = await P.autostart(conn)
+    await P.reconcile(conn, llm, run_id, tally)
+    containers = await _started(conn)
+    pending = await _streams(url, llm, run_id, tally, containers, "a", deadline)
+    return {"containers": len(containers), "containers_autostarted": started, "containers_pending": len(pending)}
+
+
+async def backfill_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
+    containers = args.container or [c for (c,) in await (await conn.execute(
+        "SELECT DISTINCT channel_id FROM v_messages ORDER BY 1")).fetchall()]
+    since = datetime.now(UTC) - timedelta(days=args.phase_a_days)
+    for c in containers:
+        await P.start_container(conn, c, since)
+    pending_a = await _streams(url, llm, run_id, tally, containers, "a", deadline)
+    ready_b = [c for c in containers if c not in pending_a]
+    pending_b = await _streams(url, llm, run_id, tally, ready_b, "b", deadline)
+    seams, seam_stats = 0, {}
+    for (c,) in await (await conn.execute(
+            "SELECT container_id FROM analysis.containers WHERE container_id = ANY(%s) AND NOT backfill_complete",
+            ([c for c in ready_b if c not in pending_b],))).fetchall():
+        if time.monotonic() > deadline:
+            break
+        for k, v in (await P.seam(conn, llm, run_id, c, tally)).items():
+            seam_stats[f"seam_{k}"] = seam_stats.get(f"seam_{k}", 0) + v
+        seams += 1
+    remaining = (await (await conn.execute(
+        "SELECT count(*) FROM analysis.containers WHERE container_id = ANY(%s) AND NOT backfill_complete",
+        (containers,))).fetchone())[0]
+    return {"containers": len(containers), "phase_a_pending": len(pending_a), "phase_b_pending": len(pending_b),
+            "seams_rebuilt": seams, "backfill_incomplete": remaining} | seam_stats
+
+
+async def rebuild_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
+    until = args.until or datetime.now(UTC)
+    return await P.rebuild(conn, llm, run_id, args.container[0], args.since, until, tally)
+
+
+async def derive(url: str, run_id: int) -> dict:
+    """GPU steps for stale conversations; merges its counts and resources into the run row."""
+    from panoptibot.analysis.embed import FALLBACK, Embedder
+
+    import torch
+
+    try:
+        embedder = Embedder()
+    except torch.cuda.OutOfMemoryError:
+        torch.cuda.empty_cache()
+        embedder = Embedder(*FALLBACK)
+    started = time.monotonic()
     async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
-        run_id = await begin_run(conn, "nightly", config={"stages": PIPELINE_STAGES})
-        await finish_run(conn, run_id, ok=True, counts={"messages": 0})
-    return run_id
+        touched = await D.touched_conversations(conn)
+        counts = {"conversations_stale": len(touched)}
+        counts |= await D.sync_vectors(conn, embedder.encode, embedder.dim, env("QDRANT_URL", "http://127.0.0.1:6333"),
+                                       env("QDRANT_API_KEY"), run_id)
+        counts |= await D.write_subtopics(conn, embedder.encode, run_id, touched)
+        counts |= await D.write_relations(conn, embedder.encode, run_id, touched)
+        resources = {"embedding_model": f"{embedder.name}@{embedder.revision[:8]}",
+                     "derive_seconds": round(time.monotonic() - started, 1),
+                     "derive_peak_gib": round(torch.cuda.max_memory_allocated() / 2**30, 1)}
+        embedder.close()
+        await conn.execute("UPDATE analysis.runs SET counts = counts || %s, resources = resources || %s WHERE id = %s",
+                           (json.dumps(counts), json.dumps(resources), run_id))
+    return counts
+
+
+def derive_job(url: str, run_id: int) -> None:
+    """Run `derive` for this run: through GPU_RUN (gpuq) and wait for it, or in-process when unset."""
+    runner = shlex.split(env("GPU_RUN"))
+    if not runner:
+        asyncio.run(derive(url, run_id))
+        return
+    env_file = os.path.abspath(env("ANALYSIS_ENV_FILE", ".env.analysis"))
+    command = f"cd {shlex.quote(os.getcwd())} && ANALYSIS_ENV_FILE={shlex.quote(env_file)} exec " \
+              f"{shlex.quote(sys.executable)} -m scripts.analysis derive --run {run_id}"
+    job = subprocess.run([*runner, "sh", "-c", command], capture_output=True, text=True, check=True).stdout.strip()
+    if subprocess.run([runner[0], "-w", job]).returncode != 0:
+        raise RuntimeError(f"derive job {job} failed")
+
+
+async def run(url: str, kind: str, work, args) -> tuple[int, dict]:
+    model = env("LLM_MODEL", "Qwen4-35B-A3B")
+    started = time.monotonic()
+    deadline = started + args.budget * 3600
+    loaded_before = model_loaded(model)
+    async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+        config = P.run_config(model) | {"budget_hours": args.budget, "llm_concurrency": int(env("LLM_CONCURRENCY", "4"))}
+        run_id = await begin_run(conn, kind, config=config)
+        tally = P.Tally()
+        llm = LLM(env("LLM_ENDPOINT"), model, concurrency=config["llm_concurrency"])
+
+        def resources() -> dict:
+            return llm.usage.as_dict() | {"wall_seconds": round(time.monotonic() - started, 1),
+                                          "model_was_loaded": loaded_before}
+
+        try:
+            async with llm:
+                extra = await work(url, conn, llm, run_id, tally, deadline, args)
+                if tally.counts["assigned"] or await D.touched_conversations(conn):
+                    await asyncio.to_thread(derive_job, url, run_id)
+                    extra |= await D.write_titles(conn, llm, run_id, await D.touched_conversations(conn), deadline)
+            if env("QDRANT_URL"):
+                extra |= await D.sweep_vectors(conn, env("QDRANT_URL"), env("QDRANT_API_KEY"))
+            extra |= await P.housekeeping(conn, run_id)
+        except BaseException as exc:
+            await finish_run(conn, run_id, ok=False, counts=dict(tally.counts), resources=resources(), error=exc)
+            raise
+        finally:
+            if not loaded_before and llm.usage.calls:  # unload what this run loaded, never someone else's
+                try:
+                    _llama_swap(f"/api/models/unload/{model}", "POST")
+                except OSError:
+                    pass
+        derived, derived_resources = await (await conn.execute(
+            "SELECT counts, resources FROM analysis.runs WHERE id = %s", (run_id,))).fetchone()
+        counts = derived | dict(tally.counts) | extra
+        await finish_run(conn, run_id, ok=True, counts=counts, resources=derived_resources | resources())
+    return run_id, counts
 
 
 async def check(url: str, qdrant_url: str, qdrant_key: str) -> list[tuple[str, bool]]:
@@ -44,22 +214,53 @@ async def check(url: str, qdrant_url: str, qdrant_key: str) -> list[tuple[str, b
             results.append(("qdrant ready", response.status == 200))
     except OSError:
         results.append(("qdrant ready", False))
+    try:
+        models = json.loads(_llama_swap("/v1/models"))["data"]
+        results.append(("llm endpoint serves the model", any(m["id"] == env("LLM_MODEL", "Qwen4-35B-A3B") for m in models)))
+    except (OSError, ValueError, KeyError):
+        results.append(("llm endpoint serves the model", False))
     return results
 
 
+def _date(s: str) -> datetime:
+    d = datetime.fromisoformat(s)
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
+
+
 def main() -> None:
-    load_dotenv(os.getenv("ANALYSIS_ENV_FILE", ".env.analysis"))
-    command = sys.argv[1] if len(sys.argv) > 1 else ""
-    url = os.environ.get("ANALYSIS_DATABASE_URL", "")
-    if command not in ("check", "nightly") or not url:
-        sys.exit(__doc__)
-    if command == "nightly":
-        print(f"run={asyncio.run(nightly(url))} status=ok")
+    load_dotenv(env("ANALYSIS_ENV_FILE", ".env.analysis"))
+    ap = argparse.ArgumentParser(prog="panoptibot-analysis", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser("check")
+    n = sub.add_parser("nightly")
+    n.add_argument("--budget", type=float, default=4.0, help="hours")
+    b = sub.add_parser("backfill")
+    b.add_argument("--budget", type=float, required=True, help="hours")
+    b.add_argument("--container", type=int, action="append")
+    b.add_argument("--phase-a-days", type=float, default=30.0)
+    r = sub.add_parser("rebuild")
+    r.add_argument("--container", type=int, action="append", required=True)
+    r.add_argument("--since", type=_date, required=True)
+    r.add_argument("--until", type=_date)
+    r.add_argument("--budget", type=float, default=24.0, help=argparse.SUPPRESS)
+    d = sub.add_parser("derive")
+    d.add_argument("--run", type=int, required=True)
+    args = ap.parse_args()
+    url = env("ANALYSIS_DATABASE_URL")
+    if not url:
+        sys.exit("ANALYSIS_DATABASE_URL is not set")
+    if args.command == "check":
+        results = asyncio.run(check(url, env("QDRANT_URL", "http://127.0.0.1:6333"), env("QDRANT_API_KEY")))
+        for name, ok in results:
+            print(f"{'ok  ' if ok else 'FAIL'} {name}")
+        sys.exit(0 if all(ok for _, ok in results) else 1)
+    if args.command == "derive":
+        print(" ".join(f"{k}={v}" for k, v in sorted(asyncio.run(derive(url, args.run)).items())))
         return
-    results = asyncio.run(check(url, os.getenv("QDRANT_URL", "http://127.0.0.1:6333"), os.getenv("QDRANT_API_KEY", "")))
-    for name, ok in results:
-        print(f"{'ok  ' if ok else 'FAIL'} {name}")
-    sys.exit(0 if all(ok for _, ok in results) else 1)
+    work = {"nightly": nightly_work, "backfill": backfill_work, "rebuild": rebuild_work}[args.command]
+    run_id, counts = asyncio.run(run(url, args.command, work, args))
+    print(f"run={run_id} status=ok " + " ".join(f"{k}={v}" for k, v in sorted(counts.items())))
 
 
 if __name__ == "__main__":

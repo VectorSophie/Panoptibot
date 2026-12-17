@@ -1,4 +1,5 @@
 import unittest
+from argparse import Namespace
 from unittest import mock
 
 import psycopg
@@ -39,12 +40,13 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
                 await conn.execute(SEED)
                 await ensure_analysis_role(conn, PASSWORD, role=role)
             an_url = make_conninfo(url, user=role, password=PASSWORD)
-            run = await cli.nightly(an_url)
+            run, _ = await cli.run(an_url, "nightly", cli.nightly_work, Namespace(budget=1.0))
             async with await psycopg.AsyncConnection.connect(an_url, autocommit=True) as an:
                 self.assertEqual(await lock_sources(an, [101, 100, 999]), [100])
             async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
                 self.assertEqual(await one(conn, "SELECT status, counts FROM analysis.runs WHERE id = %s", run),
-                                 ("ok", {"messages": 0}))
+                                 ("ok", {"containers": 0, "containers_autostarted": 0, "containers_pending": 0,
+                                         "reasons_expired": 0, "empty_conversations_removed": 0}))
                 self.assertEqual(await one(conn, "SELECT details->>'run_id' FROM heartbeat"
                                                  " WHERE service = 'analysis'"), (str(run),))
 
@@ -56,7 +58,8 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
                 as_role = dict(await cli.check(make_conninfo(url, user=role, password=PASSWORD), "http://q", "k"))
                 as_owner = dict(await cli.check(url, "http://q", "k"))
         self.assertEqual(as_role, {"reads v_messages": True, "reads analysis": True,
-                                   "cannot read raw messages": True, "qdrant ready": False})
+                                   "cannot read raw messages": True, "qdrant ready": False,
+                                   "llm endpoint serves the model": False})
         self.assertFalse(as_owner["cannot read raw messages"])
 
 
