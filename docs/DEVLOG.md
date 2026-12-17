@@ -210,3 +210,32 @@ Spec 2 pivoted from time-sliced episodes to conversations as the base unit, deci
   one at a time after the admins review the private report.
 - A private report renders Recall, Catch-up, Chronicle, Lore Evolution, Culture Atlas and the Weekly Observer from
   one conversation graph for inspection. Nothing of it is in the repository.
+
+## 2026-12-17: spec 2 written; analysis store implemented (stage 1)
+
+- The admins accepted the roadmap and settled its open decisions:
+  - an `analysis` schema written by a restricted GPU-host role;
+  - a historical backfill, nightly incremental runs, a rolling 30-day reconciliation and targeted rebuilds;
+  - channel-local membership, with threads as their own containers and relations allowed across channels;
+  - structured evidence kept, with short-lived one-line reasons and no thinking traces;
+  - a blind labelling exercise of about 120 messages, prepared but not blocking.
+
+  [Spec 2](superpowers/specs/2026-12-17-panoptibot-2-analysis-core-design.md) records the decisions and the design,
+  in four stages ending with admin `/recall`.
+- Stage 1, implemented and tested against a scratch Postgres (121 tests), not deployed:
+  - Migration 003 adds the `analysis` schema and the `reply_links` and `thread_starts` views. No analysis table
+    holds message text.
+  - Privacy propagation runs in the database. Statement-level triggers on `messages` forget derived data in the same
+    transaction as a deletion, opt-out or scope removal, and invalidate it on edits. Generated text and reasons in
+    the affected conversations are cleared, because they may restate neighbouring messages.
+  - Insert guards share-lock the source messages, so a message deleted while the pipeline computes is never
+    written. The guards take locks in the same order as the bot's deletions, so the two cannot deadlock. Tests run
+    both race orders with two connections.
+  - A test classifies every text, jsonb and message-id column of the analysis schema, so a later migration cannot
+    add derived content that escapes `analysis.forget`.
+  - The `panoptibot_analysis` role reads only the three views and writes analysis tables. Column-level grants limit
+    its corrections to audit proposals.
+  - The bot drains the vector purge queue into Qdrant every 5 minutes. A finished run beats the `analysis`
+    heartbeat through a trigger, and `/health` and the watchdog show it.
+- `.env.*` files are now gitignored. Before this, only `.env` was ignored, so the `.env.watchdog` file inside the
+  GPU host's checkout was not.

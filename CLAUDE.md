@@ -13,10 +13,11 @@ on `master` and deployed (2026-12-10), with the watchdog and backup mirror on th
 ```bash
 uv sync
 docker compose up -d postgres qdrant
-uv run panoptibot-init-db          # migrations + panoptibot_ml role (needs ML_DB_PASSWORD)
+uv run panoptibot-init-db          # migrations + panoptibot_ml / panoptibot_analysis roles (ML_/ANALYSIS_DB_PASSWORD)
 uv run panoptibot-doctor           # logs dir, scope.toml, database
 uv run panoptibot                  # the bot
 uv run panoptibot-watchdog         # runs on the GPU host, not the bot host
+uv run panoptibot-analysis check   # GPU host: analysis role privileges and Qdrant (env in .env.analysis)
 export TEST_DATABASE_URL=postgresql://panoptibot_app:<pw>@127.0.0.1:5432/postgres
 dev/check.sh                       # tests, compile, entry points, build, doc links: run before every commit
 # TEST_DATABASE_URL must point at a dev or scratch Postgres, never the production database
@@ -38,6 +39,8 @@ dev/check.sh                       # tests, compile, entry points, build, doc li
 - The bot needs the Message Content and Server Members privileged intents.
 - Anything downstream (analysis, training, indexing) reads ONLY `v_messages`, `v_reactions`, `v_members`. Never
   read raw tables for content.
+- Derived analysis data never holds message text, and every table with message ids or generated text must be
+  handled by `analysis.forget` (`tests/test_analysis_privacy.py` enforces the column classification).
 - `content`/`raw` must be NULL unless `content_state='stored'` (DB CHECK enforces it).
 - Backfilled reactions have `reacted_at = NULL`; never derive time-based labels from them.
 - The bot must never crash on a missing dependency: log, degrade, retry.

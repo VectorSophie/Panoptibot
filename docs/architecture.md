@@ -62,11 +62,23 @@ flowchart TB
 
 Commands after spec 1: `/health` (admins), `/privacy show | optout | optin`, `/help`.
 
-## Analysis and models (spec 2, not yet specified)
+## Analysis core (spec 2, stage 1 of 4 implemented)
 
-The decisions spec 2 starts from are in
-[spec 1, section 11](superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md#11-carried-into-spec-2-decided-2026-12-09-binding-input):
-the conversation episode as the unit of analysis, a small number of strong models compared as candidates
-(embeddings, reranking, multilabel classification, a contextual Transformer ranker), chronological evaluation,
-and heavy work on the GPU host. Methods, model inventory and evaluation records will get their own pages when
-there is something measured to put on them.
+[Spec 2](superpowers/specs/2026-12-17-panoptibot-2-analysis-core-design.md) turns observations into a conversation
+graph kept as revisable analytical state. Implemented so far (stage 1, not yet deployed):
+
+- **The `analysis` schema** (migration 003): runs with provenance, per-container cursors, conversations,
+  assignments with structured evidence and flags, lineage, subtopics, relations, audits, corrections and the vector
+  purge queue. No table holds message text. Explicit replies are not copied: the `reply_links` view joins
+  `v_messages.reply_to_id` to the current assignments.
+- **The `panoptibot_analysis` role** for the GPU host: reads the three views, writes analysis tables, may only
+  propose corrections, and cannot see raw tables, `heartbeat` or the purge queue.
+- **Privacy propagation in the database.** Statement-level triggers on `messages` call `analysis.forget` in the
+  same transaction as a deletion, withholding or scope removal (and invalidate on edits). Insert guards lock the
+  source messages (`analysis.lock_sources`), so a message deleted while the pipeline computes is never written.
+  The bot drains the purge queue into Qdrant every 5 minutes.
+- **Health.** A finished run beats the `analysis` heartbeat through a trigger; `/health` and the watchdog read it.
+  `panoptibot-analysis` (GPU host) records runs and checks its role; the pipeline stages come in stage 2.
+
+Modules: `panoptibot/analysis/` (`store.py` runs and locking, `vectors.py` Qdrant purge), `scripts/analysis.py`.
+The spike code in `experiments/disentangle/` stays separate and is never imported by runtime code.

@@ -191,6 +191,31 @@ The other alerts are not triggered by this drill:
    (`gate: open`) and runs a verify pass that fills in message content.
 4. To change scope later, edit the file, bump `version`, and repeat. Removing a channel purges its data right away.
 
+## Analysis store (spec 2, stage 1; written, not yet run)
+
+On the bot host, add `ANALYSIS_DB_PASSWORD` to `.env`, then migrate and restart the bot:
+
+```bash
+docker compose run --rm panoptibot panoptibot-init-db      # prints analysis_role=ok
+docker compose up -d --build panoptibot
+```
+
+On the GPU host, in the checkout used by the watchdog:
+
+```bash
+cat > .env.analysis <<'ENVFILE'
+ANALYSIS_DATABASE_URL=postgresql://panoptibot_analysis:<ANALYSIS_DB_PASSWORD>@<bot-host>:5432/panoptibot
+QDRANT_URL=http://<bot-host>:6333
+QDRANT_API_KEY=<QDRANT_API_KEY>
+ENVFILE
+chmod 600 .env.analysis
+uv run --frozen panoptibot-analysis check      # every line ok
+uv run --frozen panoptibot-analysis nightly    # records an empty run; /health shows the analysis heartbeat
+```
+
+After the first run the watchdog also alerts when the analysis heartbeat is older than 26 hours. The nightly timer
+is added with the pipeline in stage 2.
+
 ## Spec 1 is done when
 
 - The full history is backfilled for all in-scope channels (the `/health` line `backfill: X/Y channels done` reads Y/Y).
