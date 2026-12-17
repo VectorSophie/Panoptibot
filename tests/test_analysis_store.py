@@ -40,7 +40,7 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
                 await conn.execute(SEED)
                 await ensure_analysis_role(conn, PASSWORD, role=role)
             an_url = make_conninfo(url, user=role, password=PASSWORD)
-            run, _ = await cli.run(an_url, "nightly", cli.nightly_work, Namespace(budget=1.0))
+            run, _ = await cli.run(an_url, "nightly", cli.nightly_work, Namespace(budget=1.0, backfill="none", phase_a_days=30.0))
             async with await psycopg.AsyncConnection.connect(an_url, autocommit=True) as an:
                 self.assertEqual(await lock_sources(an, [101, 100, 999]), [100])
             async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:

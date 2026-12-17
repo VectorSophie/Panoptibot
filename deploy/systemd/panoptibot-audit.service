@@ -1,0 +1,11 @@
+[Unit]
+Description=Panoptibot weekly audit (spec 2): GLM-5.3 proposes splits and merges for admins
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/panoptibot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# AUDIT_GPU_RUN in .env.analysis (e.g. "gpuq -L pb-audit -G 2") holds both GPUs in gpuq while the model runs
+ExecStart=%h/.local/bin/uv run --frozen --no-dev --extra analysis panoptibot-analysis audit --budget 3
+TimeoutStartSec=12h

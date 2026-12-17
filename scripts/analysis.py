@@ -1,7 +1,10 @@
 """panoptibot-analysis: the analysis pipeline on the GPU host (spec 2, section 6).
 
   panoptibot-analysis check                          role privileges, Qdrant and the LLM endpoint, from this host
-  panoptibot-analysis nightly [--budget H]           reconcile 30 days, assign new messages of started containers
+  panoptibot-analysis nightly [--budget H] [--backfill a]
+                                                     reconcile 30 days, assign new messages of started containers;
+                                                     --backfill a also starts every channel's last 30 days
+  panoptibot-analysis audit [--budget H]             GLM-5.3 audit: proposed splits and merges for admins (AUDIT_GPU_RUN)
   panoptibot-analysis backfill --budget H [--container ID ...] [--phase-a-days N] [--phases a|ab]
                                                      start containers, then phase A, phase B and the seam rebuild
   panoptibot-analysis rebuild --container ID --since DATE [--until DATE]
@@ -15,7 +18,8 @@ Every run then derives: the GPU steps as a separate job (GPU_RUN, e.g. "gpuq -L 
 while the LLM assigns; in-process when unset), then titles through the LLM.
 
 Env (ANALYSIS_ENV_FILE, default .env.analysis): ANALYSIS_DATABASE_URL, QDRANT_URL, QDRANT_API_KEY, LLM_ENDPOINT
-(llama-swap, .../v1), LLM_MODEL, LLM_CONCURRENCY, CONTAINER_CONCURRENCY, GPU_RUN, HF_HOME. Prints counts and ids only.
+(llama-swap, .../v1), LLM_MODEL, LLM_CONCURRENCY, CONTAINER_CONCURRENCY, GPU_RUN, HF_HOME, AUDIT_MODEL,
+AUDIT_GPU_RUN. Prints counts and ids only.
 """
 from __future__ import annotations
 
@@ -33,6 +37,7 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 from dotenv import load_dotenv
 
+from panoptibot.analysis import audit as A
 from panoptibot.analysis import derive as D
 from panoptibot.analysis import pipeline as P
 from panoptibot.analysis import relations as R
@@ -74,11 +79,19 @@ async def _streams(url: str, llm: LLM, run_id: int, tally: P.Tally, containers: 
 
 
 async def _started(conn: psycopg.AsyncConnection) -> list[int]:
+    """Started containers, smallest phase A backlog first: containers that are current get their new messages before
+    backfilling ones take the remaining slots."""
     return [c for (c,) in await (await conn.execute(
-        "SELECT container_id FROM analysis.containers ORDER BY container_id")).fetchall()]
+        "SELECT c.container_id FROM analysis.containers c LEFT JOIN v_messages m"
+        " ON m.channel_id = c.container_id AND m.id > c.assigned_through"
+        " GROUP BY c.container_id ORDER BY count(m.id), c.container_id")).fetchall()]
 
 
 async def nightly_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
+    if args.backfill == "a":  # start every channel at the recent window; the streams below continue them
+        since = datetime.now(UTC) - timedelta(days=args.phase_a_days)
+        for (c,) in await (await conn.execute("SELECT DISTINCT channel_id FROM v_messages ORDER BY 1")).fetchall():
+            await P.start_container(conn, c, since)
     started = await P.autostart(conn)
     await P.reconcile(conn, llm, run_id, tally)
     containers = await _started(conn)
@@ -114,6 +127,25 @@ async def backfill_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
 async def rebuild_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
     until = args.until or datetime.now(UTC)
     return await P.rebuild(conn, llm, run_id, args.container[0], args.since, until, tally)
+
+
+async def audit_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
+    return await A.audit(conn, llm, llm.model, run_id, deadline)
+
+
+def in_gpuq(variable: str, argv: list[str]) -> bool:
+    """Re-run this command as a gpuq job (the runner in `variable`, e.g. "gpuq -L pb-audit -G 2") and wait for it.
+    False when unset or already inside the job."""
+    runner = shlex.split(env(variable))
+    if not runner or env("PB_IN_GPUQ"):
+        return False
+    env_file = os.path.abspath(env("ANALYSIS_ENV_FILE", ".env.analysis"))
+    command = f"cd {shlex.quote(os.getcwd())} && PB_IN_GPUQ=1 ANALYSIS_ENV_FILE={shlex.quote(env_file)} exec " \
+              f"{shlex.quote(sys.executable)} -m scripts.analysis {shlex.join(argv)}"
+    job = subprocess.run([*runner, "sh", "-c", command], capture_output=True, text=True, check=True).stdout.strip()
+    if subprocess.run([runner[0], "-w", job]).returncode != 0:
+        sys.exit(f"gpuq job {job} failed")
+    return True
 
 
 async def derive(url: str, run_id: int) -> dict:
@@ -158,13 +190,17 @@ def derive_job(url: str, run_id: int) -> None:
         raise RuntimeError(f"derive job {job} failed")
 
 
-async def run(url: str, kind: str, work, args) -> tuple[int, dict]:
-    model = env("LLM_MODEL", "Qwen4-35B-A3B")
+WORK_SHARE = 0.75  # of the budget for assignment; the rest is kept for derive, titles and relations
+
+
+async def run(url: str, kind: str, work, args, model: str | None = None, follow: bool = True) -> tuple[int, dict]:
+    """One recorded run: `work`, then (if `follow`) derive, titles and relation judging, then the CPU backstops."""
+    model = model or env("LLM_MODEL", "Qwen4-35B-A3B")
     started = time.monotonic()
     deadline = started + args.budget * 3600
     loaded_before = model_loaded(model)
     async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
-        config = P.run_config(model) | R.config() | {"budget_hours": args.budget, "llm_concurrency": int(env("LLM_CONCURRENCY", "4"))}
+        config = (A.config(model) if kind == "audit" else P.run_config(model) | R.config()) | {"budget_hours": args.budget, "llm_concurrency": int(env("LLM_CONCURRENCY", "4")), "work_share": WORK_SHARE}
         run_id = await begin_run(conn, kind, config=config)
         tally = P.Tally()
         llm = LLM(env("LLM_ENDPOINT"), model, concurrency=config["llm_concurrency"])
@@ -175,13 +211,16 @@ async def run(url: str, kind: str, work, args) -> tuple[int, dict]:
 
         try:
             async with llm:
-                extra = await work(url, conn, llm, run_id, tally, deadline, args)
-                if tally.counts["assigned"] or await D.touched_conversations(conn):
+                extra = await work(url, conn, llm, run_id, tally, started + args.budget * 3600 * WORK_SHARE, args)
+                if follow and (tally.counts["assigned"] or await D.touched_conversations(conn)):
                     await asyncio.to_thread(derive_job, url, run_id)
                     extra |= await D.write_titles(conn, llm, run_id, await D.touched_conversations(conn), deadline)
-                extra |= await R.judge_relations(conn, llm, run_id, deadline)
+                if follow:
+                    extra |= await R.judge_relations(conn, llm, run_id, deadline)
             if env("QDRANT_URL"):
                 extra |= await D.sweep_vectors(conn, env("QDRANT_URL"), env("QDRANT_API_KEY"))
+            (reapplied,), = await (await conn.execute("SELECT analysis.reapply_corrections()")).fetchall()
+            extra |= {f"corrections_{k}": v for k, v in reapplied.items()}
             extra |= await P.housekeeping(conn, run_id)
         except BaseException as exc:
             await finish_run(conn, run_id, ok=False, counts=dict(tally.counts), resources=resources(), error=exc)
@@ -287,6 +326,11 @@ def main() -> None:
     sub.add_parser("stats")
     n = sub.add_parser("nightly")
     n.add_argument("--budget", type=float, default=4.0, help="hours")
+    n.add_argument("--backfill", choices=("none", "a"), default="none",
+                   help="a: also start every channel at the recent window (phase A); never the older archive")
+    n.add_argument("--phase-a-days", type=float, default=30.0)
+    au = sub.add_parser("audit")
+    au.add_argument("--budget", type=float, default=3.0, help="hours")
     b = sub.add_parser("backfill")
     b.add_argument("--budget", type=float, required=True, help="hours")
     b.add_argument("--container", type=int, action="append")
@@ -314,6 +358,13 @@ def main() -> None:
         return
     if args.command == "derive":
         print(" ".join(f"{k}={v}" for k, v in sorted(asyncio.run(derive(url, args.run)).items())))
+        return
+    if args.command == "audit":
+        if in_gpuq("AUDIT_GPU_RUN", sys.argv[1:]):   # the audit model needs both GPUs: hold them in gpuq
+            return
+        run_id, counts = asyncio.run(run(url, "audit", audit_work, args, model=env("AUDIT_MODEL", "GLM-5.3-Flash"),
+                                         follow=False))
+        print(f"run={run_id} status=ok " + " ".join(f"{k}={v}" for k, v in sorted(counts.items())))
         return
     work = {"nightly": nightly_work, "backfill": backfill_work, "rebuild": rebuild_work}[args.command]
     run_id, counts = asyncio.run(run(url, args.command, work, args))
