@@ -191,16 +191,36 @@ The other alerts are not triggered by this drill:
    (`gate: open`) and runs a verify pass that fills in message content.
 4. To change scope later, edit the file, bump `version`, and repeat. Removing a channel purges its data right away.
 
-## Analysis store (spec 2, stage 1; written, not yet run)
+## Analysis store (spec 2, stage 1; run 2026-12-17)
 
-On the bot host, add `ANALYSIS_DB_PASSWORD` to `.env`, then migrate and restart the bot:
+Before migrating, take a dump outside the nightly rotation and prove that it restores. The rehearsal on a restored
+copy of production (405k messages) measured:
+
+- the migration in 22 ms;
+- the trigger overhead on a 205k-row bulk update at about 15%;
+- the rollback below, which leaves observations unchanged.
 
 ```bash
-docker compose run --rm panoptibot panoptibot-init-db      # prints analysis_role=ok
-docker compose up -d --build panoptibot
+cd /opt/panoptibot && umask 077
+docker compose exec -T postgres pg_dump -Fc -U panoptibot_app panoptibot > backups/panoptibot-$(date +%F)-predeploy.dump
+# restore it into a scratch postgres:17 (not this one), compare table counts, then mirror: rsync -a backups/ <remote>
 ```
 
-On the GPU host, in the checkout used by the watchdog:
+On the bot host, add `ANALYSIS_DB_PASSWORD` to `.env` (generated, never printed), check out the release, build,
+migrate, and only then restart the bot. The old bot keeps running during the migration. `lock_timeout` makes the
+migration give up rather than queue message writes behind it if a long transaction holds `messages`. The migration
+is one transaction, so a failure leaves nothing behind.
+
+```bash
+docker compose build panoptibot
+docker compose run --rm -e PGOPTIONS='-c lock_timeout=5s' panoptibot uv run --frozen panoptibot-init-db
+#   applied_migrations=['003_analysis.sql'] ml_role=ok analysis_role=ok
+docker compose up -d panoptibot
+```
+
+On the GPU host, in the checkout the watchdog uses, write `.env.analysis` (mode 600, gitignored), check, and install
+the nightly timer. In stage 1 the nightly run records an empty run, which beats the `analysis` heartbeat. Once that
+heartbeat has been seen, the watchdog alerts if it goes more than 26 hours without a new one.
 
 ```bash
 cat > .env.analysis <<'ENVFILE'
@@ -210,11 +230,23 @@ QDRANT_API_KEY=<QDRANT_API_KEY>
 ENVFILE
 chmod 600 .env.analysis
 uv run --frozen panoptibot-analysis check      # every line ok
-uv run --frozen panoptibot-analysis nightly    # records an empty run; /health shows the analysis heartbeat
+cp deploy/systemd/panoptibot-analysis.* ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now panoptibot-analysis.timer
+systemctl --user start panoptibot-analysis.service   # first run now; /health shows the analysis heartbeat
 ```
 
-After the first run the watchdog also alerts when the analysis heartbeat is older than 26 hours. The nightly timer
-is added with the pipeline in stage 2.
+Rollback, which removes all analysis state and leaves observations untouched:
+
+```sql
+BEGIN;
+DROP SCHEMA analysis CASCADE;  -- also drops the triggers on public.messages, which depend on its functions
+DELETE FROM schema_migrations WHERE name = '003_analysis.sql';
+DELETE FROM heartbeat WHERE service = 'analysis';
+COMMIT;
+DROP OWNED BY panoptibot_analysis; DROP ROLE panoptibot_analysis;
+```
+
+Then disable `panoptibot-analysis.timer` on the GPU host and redeploy the previous release of the bot.
 
 ## Spec 1 is done when
 
