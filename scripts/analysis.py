@@ -87,12 +87,13 @@ async def _streams(url: str, llm: LLM, run_id: int, tally: P.Tally, containers: 
 
 
 async def _started(conn: psycopg.AsyncConnection) -> list[int]:
-    """Started containers, smallest phase A backlog first: containers that are current get their new messages before
-    backfilling ones take the remaining slots."""
+    """Started containers: the largest phase A backlog first, then smallest first. Containers that are current get
+    their new messages before backfilling ones take the remaining slots, and the largest one, which is sequential
+    and bounds the whole backfill, holds a slot from the start instead of waiting for all the others."""
     return [c for (c,) in await (await conn.execute(
         "SELECT c.container_id FROM analysis.containers c LEFT JOIN v_messages m"
-        " ON m.channel_id = c.container_id AND m.id > c.assigned_through"
-        " GROUP BY c.container_id ORDER BY count(m.id), c.container_id")).fetchall()]
+        " ON m.channel_id = c.container_id AND m.id > c.assigned_through GROUP BY c.container_id"
+        " ORDER BY count(m.id) = max(count(m.id)) OVER () DESC, count(m.id), c.container_id")).fetchall()]
 
 
 async def nightly_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
