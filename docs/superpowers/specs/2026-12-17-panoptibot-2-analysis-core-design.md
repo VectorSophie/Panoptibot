@@ -100,7 +100,8 @@ messages are Discord message ids. No table holds message text.
   - `subtopics`: `id`, `conversation_id`, `level`, `parent_id`, `title`, `text_source_ids`, `text_stale`, `run_id`.
   - `subtopic_members`: `subtopic_id`, `message_id`.
   - Subtopic ids are not stable across recomputation. References use the conversation id and message ids.
-- `relations`: `a_id`, `b_id` (conversations, any containers), `kind` (`continues`, `related_topic`), `score`,
+- `relations`: `a_id`, `b_id` (conversations, any containers), `kind` (`candidate`, `continues`, `references`,
+  `recurring_topic`, `similar`; migration 005), `score`,
   `evidence`, `origin` (`run`, `correction`), `run_id` or `correction_id`.
 - `audits`: `conversation_id`, `run_id`, `model`, `verdict` (`coherent`, `over_merged`, `unclear`), `split_points`
   (message ids), `reason` (one line, same rules as assignment reasons), `created_at`.
@@ -268,12 +269,17 @@ run, and the IRC regression gate (section 9) measures the default. The learned c
 - Subtopics are computed for conversations of 12 or more messages whose membership changed. The method is
   multi-resolution Leiden (CPM, resolutions 0.02, 0.08, 0.2, `seed=0`) over explicit reply edges plus
   within-conversation semantic kNN edges, as in `graph.py`, with its parameters carried over under regression tests.
-- Relations:
-  - `continues` (similar content and shared participants after a session gap);
-  - `related_topic` (similar content only).
-  - Both are computed from mean member vectors, with the spike's thresholds, within a container and across
-    containers.
-  - Topical similarity never creates membership.
+- Relations (revised 2026-12-17 at the admins' request, after 27 of 30 relations in the first live window came out
+  as `continues`):
+  - shared participants within a week, similarity above the spike's cut (mean member vectors) and explicit
+    cross-conversation replies only nominate candidates, at most three per conversation (replies always);
+  - Qwen4 judges each candidate from excerpts of both sides: `continues` (resumes the same discussion),
+    `references` (points back to something specific but is about something else), `recurring_topic` (the same
+    subject, independently) or none. A typed relation needs cited messages on both sides;
+  - otherwise a pair above the similarity cut is kept as `similar` (similarity without an established
+    relationship) and anything else is dropped, so a conversation may have no relations;
+  - explicit cross-conversation replies stay observations in `reply_links`;
+  - within a container and across containers. Topical similarity never creates membership.
 
 ### 6.5 Titles and descriptions (Qwen4)
 
@@ -337,6 +343,9 @@ Other runs:
   - an `over_merged` verdict writes a `proposed` split correction with its split points;
   - nothing is applied automatically.
   - 150 is the roadmap's operational starting point, not a definition of coherence.
+  - Added 2026-12-17: the audit also judges same-channel `continues` pairs less than six hours apart with the
+    same prompt; one continuing exchange writes a `proposed` merge. It runs inside a two-GPU gpuq job.
+- Corrections are reapplied at the end of every run (`analysis.reapply_corrections`).
 
 Costs are measured on the first runs and recorded in `runs.resources`. The spike's estimate was about 18 minutes
 of one GPU for the busiest day's main channel, but production numbers replace it.
@@ -383,6 +392,9 @@ The first usable feature. It is admin-only and available in the admin channel, a
 - Search:
   1. The query is embedded by the same model on the GPU host. The bot sends the query over Tailscale to an
      embedding endpoint the GPU host serves, which is the decided dependency on the GPU host.
+     As implemented (2026-12-17): the endpoint runs on the GPU host's CPU (one short query at a time, loaded on
+     demand), so it never holds a GPU outside gpuq. It listens on loopback, and the bot reaches it through an SSH
+     sidecar container, because the tailnet allows only SSH from the bot host to the GPU host.
   2. Qdrant returns the nearest messages, filtered by channel and time.
   3. Hits are grouped by conversation or subtopic. A group's score is its best member similarity, and ties go to
      more matching members.

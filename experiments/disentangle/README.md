@@ -561,3 +561,28 @@ independently give inter-annotator agreement.
 Scoring: `report.py` section 2b scores every method on blind labels only (link F, VI with merge and split, 1-1, EM
 F1, interrupted kept, singletons) and adds agreement when two annotators labelled the same messages. Once the stage
 2 pipeline exists, it is scored on the same labels. Metrics are copied here, and examples stay in the private report.
+
+## Production report (`prod_report.py`, 2026-12-17)
+
+`prod_report.py` reads the production analysis tables through the GPU-host role and writes
+`private/production.html` (mode 0600), the place to look at what the production graph understands. It shows:
+
+- conversations by channel, with titles, descriptions, members and subtopics;
+- explicit reply edges, including any between conversations;
+- judged relations with the excerpts the judge saw and the messages it cited;
+- sample1 laid out by spike conversation and by production conversation side by side, with differing messages
+  highlighted and both runs' reasons;
+- examples of the largest conversations, of fragmentation (adjacent conversations with shared people under 30
+  minutes apart) and of ambiguous assignments (flagged, or joined from memory);
+- audits and corrections.
+
+It prints counts only.
+
+```bash
+cd <lab>/code && PYTHONPATH=<checkout> .venv/bin/python prod_report.py    # on the GPU host
+```
+
+Reply placement, checked while building it: explicit replies land in their parent's conversation because the
+assigner chooses so. Nothing in the pipeline enforces it. The parent's conversation is always shown to the model,
+and a different choice is only flagged `reply_elsewhere`. Observed: 1 of 21 replies elsewhere on sample2, 5 of 326
+in the spike's sample3 run, and none in the two live windows.

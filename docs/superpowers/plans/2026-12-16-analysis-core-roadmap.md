@@ -139,11 +139,19 @@ Each phase ends with a check that has to pass before the next starts.
    Status 2026-12-17: implemented on `analysis-core/production` except the weekly GLM audit, which writes proposed
    corrections and is built with phase 3. IRC gate passed (exact-match F1 59.5). One bounded live window passed
    (686 messages of one channel, every explicit reply in `reply_links`). The full backfill has not started.
+   Later the same day: the audit was built with phase 3, a second window passed (1,302 messages of a slower
+   channel), and the nightly run processes every channel's last 30 days; the older archive waits for the admins.
 3. Corrections and review. Correction operations and their application; admin acceptance of audit proposals; the
    private review page reading the production graph. Exit: an accepted correction survives a rerun, and the
    observation it touched is unchanged.
+   Status 2026-12-17: deployed. Corrections (merge, split, move, relate, unrelate, keep) are reapplied by every run;
+   the weekly GLM audit writes proposals only and has not run yet (no conversation has reached 150 messages, and
+   GLM needs both GPUs, which other users' unmanaged jobs hold). The private report reads the production graph.
+   Relations were reworked first, at the admins' request: candidates are judged and must cite both sides.
 4. First feature: Recall (admin `/recall`, as decided for spec 2a). It exercises search, reply edges and the
    hierarchy, and needs no generated prose. Exit: the admins use it on real questions.
+   Status 2026-12-17: deployed for admins, over the last 30 days as the nightly runs cover them (the older archive
+   comes after the admins have used it). Exit not yet met.
 5. Further features, one at a time, each with its own product design after the review: Chronicle, Lore Evolution
    and Culture Atlas (spec 2), then the Weekly Observer and Catch-up (spec 3). Catch-up stays off until a ranking
    model passes the evaluation gate, as spec 1 requires.

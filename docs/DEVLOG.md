@@ -324,3 +324,60 @@ Spec 2 pivoted from time-sliced episodes to conversations as the base unit, deci
     30-minute gap, which a small server meets easily. Worth reviewing with the labels.
 - Status: validated on IRC only. Nothing is described as validated on this server's chat until the blind labels
   are scored. The full backfill has not started.
+
+## 2026-12-17: stages 3 and 4 (relations, corrections, audit, `/recall`); second live window; 30-day expansion
+
+The admins put recent coverage and usable features ahead of the full archive.
+
+- Relations reworked (migration 005), because 27 of 30 relations in window 1 were `continues`:
+  - Shared participants within a week, similarity above the spike's cut and explicit cross-conversation replies
+    now only nominate candidates, at most three per conversation.
+  - Qwen4 judges each candidate from excerpts of both sides. It may type the pair `continues`, `references` or
+    `recurring_topic` only by citing messages on both sides. Otherwise the pair stays `similar` if it came through
+    similarity, or is dropped. A conversation may have no relations.
+  - Explicit cross-conversation replies stay observations in `reply_links`, not relations.
+- Why every explicit reply sat in its parent's conversation: the assigner chooses, and nothing enforces it.
+  - `assign()` keeps the model's choice and only flags a different choice as `reply_elsewhere`.
+  - The prompt always shows the parent's conversation, either in the window or from memory.
+  - The model does place replies elsewhere: 1 of 21 on sample2, 5 of 326 in the spike's sample3 run, and in a
+    database test of the pipeline.
+  - In window 2, the parent's conversation was in the shown window for 347 of the 357 replies with a parent.
+- Corrections (migration 006, `/corrections`): merge, split, move, relate, unrelate and keep, by message ids or jump
+  links.
+  - `analysis.apply_correction` pins the assignments a correction touches and writes lineage.
+  - Every run calls `analysis.reapply_corrections`, so accepted corrections survive reruns and rebuilds. Tests
+    cover this.
+  - The GPU-host role can only propose. Admins accept or reject proposals with `/corrections list`.
+- Weekly audit (`panoptibot-analysis audit`, Sunday timer, a two-GPU gpuq job): GLM-5.3 with the spike's judge
+  prompt.
+  - It judges subtopic boundaries of conversations of 150 or more messages, and same-channel `continues` pairs
+    under six hours apart.
+  - It writes audits and proposed splits or merges only.
+  - It has not run yet. No conversation has reached 150 messages, and GLM needs both GPUs, which unmanaged
+    processes of another user currently hold.
+- `/recall` (admin):
+  - An embedding service on the GPU host's CPU embeds the query. It runs Qwen3-Embedding-4B, loads on demand,
+    listens on loopback only and logs no queries.
+  - Qdrant returns nearest messages filtered by channel and date. Hits are grouped by current conversation or
+    subtopic. Cards quote live from `v_messages` with jump links and related conversations.
+  - The bot reaches the service through an SSH sidecar (`embed-tunnel`). The tailnet allows only SSH to the GPU
+    host, and the bot host's firewall drops container-to-host traffic, so a host-side tunnel was unreachable.
+  - Smoke test with three synthetic queries: 2.1 to 2.3 seconds end to end. A warm embedding takes 0.7 seconds, and
+    a wrong token is refused.
+- Window 2: chosen for a different pattern from window 1.
+  - It is the third-busiest channel of the last 30 days: 1,302 messages from 9 authors in 139 short sessions,
+    against window 1's dense single channel.
+  - Phase A, 30 days, run 3: 1,148 joins, 132 new, 22 ambient, 1 schema retry.
+  - The run's relation judging also re-judged window 1 under the new rule. Of 199 candidates judged, 2 became
+    `continues`, 2 `references`, 3 `recurring_topic` and 123 `similar`; 69 were dropped and none was ungrounded.
+  - 347 explicit replies were in `reply_links`, all in their parent's conversation, with none placed elsewhere.
+  - Cost: 1 hour 52 minutes of wall time, 1,642 LLM calls and 8.4M prompt tokens. Assignment took about
+    3.5 seconds per message against window 1's 2.1, because another user's unmanaged jobs keep both GPUs at 100%.
+  - The derive job waited about five minutes in gpuq for the GPU held by the run's own idle Qwen4. Runs now unload
+    the model they loaded when derive waits more than two minutes.
+- The private report (`experiments/disentangle/prod_report.py`, GPU host only) shows the production graph:
+  - conversations with titles, members and subtopics;
+  - reply edges and judged relations with their cited excerpts;
+  - sample1 side by side with the spike, with differing memberships highlighted;
+  - the largest, fragmented and ambiguous conversations.
+- Window 1's 3-day container was reset so that the expansion restarts it at its 30-day seam.
