@@ -65,11 +65,14 @@ def links_of(dec: dict[int, dict]) -> set[tuple[int, int]]:
     return links
 
 
+# the commit of the code actually imported, taken at start (the checkout may move during a long run)
+REV = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                     cwd=Path(A.__file__).resolve().parents[2]).stdout.strip()
+
+
 def provenance(llm: LLM, wall: float) -> dict:
-    rev = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
-                         cwd=Path(A.__file__).resolve().parents[2]).stdout.strip()
     return {"config": run_config(MODEL) | {"endpoint": "llama-swap", "concurrency": CONCURRENCY},
-            "code_version": rev, "stats": llm.usage.as_dict() | {"wall_secs": round(wall, 1)}}
+            "code_version": REV, "stats": llm.usage.as_dict() | {"wall_secs": round(wall, 1)}}
 
 
 async def irc(files: int) -> None:
