@@ -62,12 +62,12 @@ flowchart TB
 
 Commands after spec 1: `/health` (admins), `/privacy show | optout | optin`, `/help`.
 
-## Analysis core (spec 2, stages 1 and 2 of 4 implemented)
+## Analysis core (spec 2, stages 1 to 4 implemented)
 
 [Spec 2](superpowers/specs/2026-12-17-panoptibot-2-analysis-core-design.md) turns observations into a conversation
 graph kept as revisable analytical state. Implemented so far:
 
-- **The `analysis` schema** (migrations 003 and 004): runs with provenance, per-container cursors (phase A from the
+- **The `analysis` schema** (migrations 003 to 006): runs with provenance, per-container cursors (phase A from the
   seam forward, phase B for older history), conversations, assignments with structured evidence and flags,
   lineage, subtopics, relations, audits, corrections and the vector purge queue. No table holds message text.
   Explicit replies are not copied: the `reply_links` view joins `v_messages.reply_to_id` to the current assignments.
@@ -84,8 +84,25 @@ graph kept as revisable analytical state. Implemented so far:
   `rebuild` reassigns a range with stable-id inheritance and lineage, leaving pinned assignments alone. The derive
   steps (`derive.py`) then embed messages into Qdrant, compute subtopics and relations, and write grounded titles
   for conversations marked `text_stale`; the GPU part runs as its own gpuq job. `stats` prints counts.
+- **Relations** (`relations.py`). Shared participants within a week, content similarity and explicit
+  cross-conversation replies only nominate candidates (at most three per conversation, replies always). Qwen4 judges
+  each one and must cite messages on both sides for `continues` (resumes the discussion), `references` (points back
+  to something specific) or `recurring_topic` (same subject, independently); otherwise a similar pair stays
+  `similar` and anything else is dropped. A conversation can have no relations. Explicit replies between
+  conversations stay observations in `reply_links`.
+- **Corrections** (`analysis.apply_correction`, `corrections.py`, `/corrections`). Merge, split, move, relate,
+  unrelate and keep name message ids, pin the assignments they touch and write lineage; every run reapplies
+  accepted corrections, so they survive reruns and rebuilds. Only admins accept; the GPU-host role proposes.
+- **Audit** (`audit.py`, weekly). GLM-5.3, not the assigning model, judges subtopic boundaries of conversations of
+  150+ messages and same-channel `continues` pairs under six hours apart, with the spike's judge prompt. It writes
+  audits and proposed splits or merges; nothing changes until an admin accepts.
+- **`/recall`** (`recall.py`, `/recall`). The query is embedded by the same model on the GPU host (CPU, through an
+  SSH sidecar), Qdrant returns nearest messages filtered by channel and date, hits are grouped by their current
+  conversation or subtopic, and cards quote members live from `v_messages`, with jump links and related
+  conversations. Ordered by similarity only.
 - **Health.** A finished run beats the `analysis` heartbeat through a trigger; `/health` and the watchdog read it.
 
 Modules: `panoptibot/analysis/` (`store.py` runs and locking, `assign.py`, `llm.py`, `pipeline.py`, `derive.py`,
-`embed.py`, `vectors.py`), `scripts/analysis.py`. GPU dependencies are the optional extra `analysis`.
+`relations.py`, `audit.py`, `corrections.py`, `recall.py`, `embed.py`, `vectors.py`), `panoptibot/commands/`
+(`corrections.py`, `recall.py`), `scripts/analysis.py`. GPU dependencies are the optional extra `analysis`.
 The spike code in `experiments/disentangle/` stays separate and is never imported by runtime code.

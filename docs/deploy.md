@@ -278,11 +278,55 @@ this order, reading `panoptibot-analysis stats` (counts only) after each step:
 1. `experiments/disentangle/prod_check.py irc` (gate: pooled exact-match F1 of at least 55.6) and
    `prod_check.py discord-sample1` to `sample3` (diagnostics), in the lab.
 2. One bounded live window: `panoptibot-analysis backfill --container <id> --phase-a-days 1 --phases a --budget 2`.
-3. Only then the full backfill, in nightly budgets: `panoptibot-analysis backfill --budget <hours>`.
+3. Only then the full backfill, in nightly budgets: `panoptibot-analysis backfill --budget <hours>`. As decided
+   2026-12-17, the nightly unit instead runs `nightly --budget 3 --backfill a`: every channel's last 30 days, the
+   older archive (phase B) not yet.
 
 Rollback of the pipeline's data, keeping the schema: stop the timer, then
 `TRUNCATE analysis.runs, analysis.containers, analysis.conversations CASCADE` as the owner, and delete the
 `pb_messages` collection in Qdrant. Rollback of migration 004: drop its three columns and its `schema_migrations` row.
+
+## Corrections, audit and `/recall` (spec 2, stages 3 and 4; deployed 2026-12-17)
+
+Migration 005 retypes relations (judged `continues`, `references`, `recurring_topic`, `similar`; unjudged
+`candidate`), drops the old rule's run relations and marks active conversations stale, so the next run recomputes
+them. Migration 006 adds `analysis.apply_correction` and `analysis.reapply_corrections` and the audit columns. Deploy
+both like 003: dump, build, `init-db` with `lock_timeout`, restart. The bot gains `/corrections` and `/recall`.
+
+GPU host: add to `.env.analysis`, install the units, start the embedding service:
+
+```bash
+cat >> .env.analysis <<'ENVFILE'
+EMBED_BIND=127.0.0.1
+EMBED_PORT=8460
+EMBED_TOKEN=<random, shared with the bot>
+AUDIT_MODEL=GLM-5.3-Flash
+AUDIT_GPU_RUN=gpuq -L pb-audit -G 2
+ENVFILE
+cp deploy/systemd/panoptibot-{embed.service,audit.service,audit.timer} ~/.config/systemd/user/
+cp deploy/systemd/panoptibot-analysis.service ~/.config/systemd/user/   # now: nightly --budget 3 --backfill a
+systemctl --user daemon-reload && systemctl --user enable --now panoptibot-embed.service panoptibot-audit.timer
+```
+
+The embedding service runs on the CPU (it loads Qwen3-Embedding-4B on the first query and unloads it after 20 idle
+minutes), so it never holds a GPU outside gpuq. It listens on loopback only: the tailnet allows only SSH from the
+bot host to the GPU host, and the bot host's firewall drops container-to-host traffic, so the bot reaches it through
+the `embed-tunnel` compose service (alpine with openssh-client, profile `recall`). Bot host `.env`:
+
+```bash
+COMPOSE_PROFILES=recall
+GPU_SSH=<user>@<gpu-host tailscale address>
+EMBED_URL=http://embed-tunnel:8460
+EMBED_TOKEN=<the same token>
+```
+
+Check from the bot container that a synthetic query returns a 2560-dimension vector and a wrong token gets 401.
+The audit runs inside a two-GPU gpuq job and loads GLM-5.3 through llama-swap; it writes proposals only, which
+admins review with `/corrections list`.
+
+Rollback: `docker compose --profile recall stop embed-tunnel`, disable `panoptibot-embed.service` and
+`panoptibot-audit.timer`, and redeploy the previous bot release; migrations 005 and 006 can stay (their functions
+are idle without accepted corrections).
 
 ## Spec 1 is done when
 
