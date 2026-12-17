@@ -111,6 +111,12 @@ class PipelineTest(PipelineFixture):
         self.assertEqual(await rows(self.conn, "SELECT decision FROM analysis.assignments WHERE message_id = 1"),
                          [("new",)])
         self.assertEqual(await rows(self.conn, "SELECT count(*) FROM analysis.reply_links"), [(1,)])
+        from scripts.analysis import stats
+        got = await stats(self.conn.info.dsn + " password=" + PASSWORD)
+        self.assertEqual({k: got[k] for k in ("assignments", "decision_ambient", "replies_both_assigned", "reply_links",
+                                                "replies_same_conversation", "size_max", "backlog_phase_a")},
+                         {"assignments": 7, "decision_ambient": 0, "replies_both_assigned": 1, "reply_links": 1,
+                          "replies_same_conversation": 1, "size_max": 3, "backlog_phase_a": 0})
 
     async def test_deadline_stops_and_next_run_continues(self) -> None:
         for mid in range(1, 4):
