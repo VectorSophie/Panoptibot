@@ -1,10 +1,12 @@
 import asyncio
+import contextlib
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
 import unittest
 
 from panoptibot.commands import health as health_mod
+from panoptibot.commands import corrections as corrections_mod
 from panoptibot.commands import privacy as privacy_mod
 from panoptibot.commands.health import format_health
 from panoptibot.commands.privacy import opt_status_line
@@ -129,6 +131,35 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual(events, ["defer", "db", "followup"])
         self.assertIn("database down", interaction.sent[0])
         self.assertTrue(services.logger.errors)
+
+    def _corrections(self, db) -> tuple[dict, list[str], SimpleNamespace]:
+        events: list[str] = []
+        services = _services(db(events))
+        captured: dict[str, object] = {}
+        group = mock.MagicMock()
+        group.command = lambda **kw: lambda f: captured.__setitem__(kw["name"], f) or f
+        with mock.patch.object(corrections_mod.app_commands, "Group", return_value=group):
+            corrections_mod.register(mock.MagicMock(), services)  # type: ignore[arg-type]
+        return captured, events, services
+
+    def test_corrections_reply_when_db_down_and_refuse_bad_input(self) -> None:
+        captured, events, services = self._corrections(FailingDb)
+        interaction = FakeInteraction(events)
+        with mock.patch.object(corrections_mod, "enforce_command_access", mock.AsyncMock(return_value=True)):
+            asyncio.run(captured["list"](interaction))  # type: ignore[operator]
+        self.assertEqual(events, ["defer", "db", "followup"])
+        self.assertIn("not available", interaction.sent[0])
+
+        class NoDb(FailingDb):
+            @contextlib.asynccontextmanager
+            async def connection(self):  # type: ignore[override]
+                yield None
+        captured, events, services = self._corrections(NoDb)
+        interaction = FakeInteraction(events)
+        with mock.patch.object(corrections_mod, "enforce_command_access", mock.AsyncMock(return_value=True)):
+            asyncio.run(captured["merge"](interaction, "hello", "123456789012345678"))  # type: ignore[operator]
+        self.assertIn("Not applied: not a message id", interaction.sent[0])
+        self.assertFalse(services.logger.errors)
 
 
 if __name__ == "__main__":

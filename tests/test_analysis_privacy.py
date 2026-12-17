@@ -33,7 +33,7 @@ METADATA = {
     ("assignments", "decision"), ("assignments", "evidence"), ("assignments", "flags"),
     ("lineage", "kind"),
     ("relations", "kind"), ("relations", "evidence"), ("relations", "origin"),
-    ("audits", "model"), ("audits", "verdict"), ("audits", "split_points"),
+    ("audits", "model"), ("audits", "verdict"), ("audits", "split_points"), ("audits", "kind"),
     ("corrections", "op"), ("corrections", "args"), ("corrections", "status"), ("corrections", "origin"),
 }
 
