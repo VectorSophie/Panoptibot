@@ -26,3 +26,5 @@ copycat/
 
 # deployed privacy scope: real channel IDs, never committed
 scope.local.toml
+.env.*
+!.env.example
