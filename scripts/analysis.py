@@ -56,6 +56,13 @@ def _llama_swap(path: str, method: str = "GET") -> bytes:
         return r.read()
 
 
+def unload(model: str) -> None:
+    try:
+        _llama_swap(f"/api/models/unload/{model}", "POST")
+    except OSError:
+        pass
+
+
 def model_loaded(model: str) -> bool:
     try:
         return any(m.get("model") == model for m in json.loads(_llama_swap("/running")).get("running", []))
@@ -177,8 +184,14 @@ async def derive(url: str, run_id: int) -> dict:
     return counts
 
 
-def derive_job(url: str, run_id: int) -> None:
-    """Run `derive` for this run: through GPU_RUN (gpuq) and wait for it, or in-process when unset."""
+DERIVE_PATIENCE = 120  # seconds the derive job may wait in gpuq before this run frees the GPU its LLM holds
+
+
+def derive_job(url: str, run_id: int, free_gpu=None) -> None:
+    """Run `derive` for this run: through GPU_RUN (gpuq) and wait for it, or in-process when unset. If the job is
+    still waiting for a GPU after DERIVE_PATIENCE and `free_gpu` is given (the run loaded the LLM, which holds a GPU
+    it does not need during derive), call it once: otherwise derive waits for the model's idle unload while the run
+    waits for derive."""
     runner = shlex.split(env("GPU_RUN"))
     if not runner:
         asyncio.run(derive(url, run_id))
@@ -187,6 +200,14 @@ def derive_job(url: str, run_id: int) -> None:
     command = f"cd {shlex.quote(os.getcwd())} && ANALYSIS_ENV_FILE={shlex.quote(env_file)} exec " \
               f"{shlex.quote(sys.executable)} -m scripts.analysis derive --run {run_id}"
     job = subprocess.run([*runner, "sh", "-c", command], capture_output=True, text=True, check=True).stdout.strip()
+    if free_gpu is not None:
+        waited = time.monotonic() + DERIVE_PATIENCE
+        while subprocess.run([runner[0], "-s", job], capture_output=True, text=True).stdout.strip() in (
+                "queued", "allocating"):
+            if time.monotonic() > waited:
+                free_gpu()
+                break
+            time.sleep(10)
     if subprocess.run([runner[0], "-w", job]).returncode != 0:
         raise RuntimeError(f"derive job {job} failed")
 
@@ -214,7 +235,8 @@ async def run(url: str, kind: str, work, args, model: str | None = None, follow:
             async with llm:
                 extra = await work(url, conn, llm, run_id, tally, started + args.budget * 3600 * WORK_SHARE, args)
                 if follow and (tally.counts["assigned"] or await D.touched_conversations(conn)):
-                    await asyncio.to_thread(derive_job, url, run_id)
+                    free = None if loaded_before or not llm.usage.calls else (lambda: unload(model))
+                    await asyncio.to_thread(derive_job, url, run_id, free)
                     extra |= await D.write_titles(conn, llm, run_id, await D.touched_conversations(conn), deadline)
                 if follow:
                     extra |= await R.judge_relations(conn, llm, run_id, deadline)
@@ -228,10 +250,7 @@ async def run(url: str, kind: str, work, args, model: str | None = None, follow:
             raise
         finally:
             if not loaded_before and llm.usage.calls:  # unload what this run loaded, never someone else's
-                try:
-                    _llama_swap(f"/api/models/unload/{model}", "POST")
-                except OSError:
-                    pass
+                unload(model)
         derived, derived_resources = await (await conn.execute(
             "SELECT counts, resources FROM analysis.runs WHERE id = %s", (run_id,))).fetchone()
         counts = derived | dict(tally.counts) | extra
