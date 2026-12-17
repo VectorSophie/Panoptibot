@@ -50,6 +50,20 @@ class RunsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await one(conn, "SELECT details->>'run_id' FROM heartbeat"
                                                  " WHERE service = 'analysis'"), (str(run),))
 
+    async def test_containers_run_largest_backlog_first_then_smallest(self) -> None:
+        async with fresh_database() as url:
+            async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+                await conn.execute("""
+                    INSERT INTO channels (id, name, kind, in_scope) VALUES (1, 'a', 'TextChannel', true),
+                        (3, 'b', 'TextChannel', true), (4, 'c', 'TextChannel', true);
+                    INSERT INTO members (id, display_name, is_bot) VALUES (10, 'alice', false);
+                    INSERT INTO messages (id, channel_id, author_id, created_at, content, content_state, source)
+                        SELECT i, c, 10, now(), 'x', 'stored', 'live'
+                        FROM (VALUES (100, 1), (101, 3), (102, 3), (103, 3), (104, 4), (105, 4)) v (i, c);
+                    INSERT INTO analysis.containers (container_id, assigned_through)
+                        VALUES (1, 0), (3, 0), (4, 0), (5, 0);""")
+                self.assertEqual(await cli._started(conn), [3, 5, 1, 4])
+
     async def test_check_passes_for_the_analysis_role_and_fails_for_the_owner(self) -> None:
         async with analysis_role() as role, fresh_database() as url:
             async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
