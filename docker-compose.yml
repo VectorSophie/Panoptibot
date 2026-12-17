@@ -36,6 +36,8 @@ services:
       PANOPTIBOT_HOME: /data
       LOGS_DIR: /data/logs
       SCOPE_PATH: /app/scope.toml
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # /recall: the embedding tunnel listens on the docker0 address
     volumes:
       - panoptibot-data:/data
       - ${SCOPE_FILE:-./scope.toml}:/app/scope.toml:ro
