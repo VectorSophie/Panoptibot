@@ -133,7 +133,7 @@ async def discord_sample(name: str) -> None:
         "dataset": f"discord/{name}", "messages": len(ids),
         "reply_retention": reply_bins(msgs, {i: v["conversation"] for i, v in dec.items()}),
         "reply_retention_spike_qwen4": reply_bins(msgs, spike_conv),
-        "ari_vs_spike_qwen4": 100 * ari(ours, theirs),
+        "ari_vs_spike_qwen4": ari(ours, theirs),  # metrics.ari is already a percentage
         "conversations": len({v["conversation"] for v in dec.values()}),
         "conversations_spike_qwen4": len(set(spike_conv.values())),
         "historical_choices": sum(v["historical"] for v in dec.values()),
