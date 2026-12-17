@@ -2,13 +2,13 @@
 
   panoptibot-analysis check                          role privileges, Qdrant and the LLM endpoint, from this host
   panoptibot-analysis nightly [--budget H]           reconcile 30 days, assign new messages of started containers
-  panoptibot-analysis backfill --budget H [--container ID ...] [--phase-a-days N]
+  panoptibot-analysis backfill --budget H [--container ID ...] [--phase-a-days N] [--phases a|ab]
                                                      start containers, then phase A, phase B and the seam rebuild
   panoptibot-analysis rebuild --container ID --since DATE [--until DATE]
   panoptibot-analysis derive --run ID                vectors, subtopics, relations (GPU; started by the runs above)
 
 Nothing is assigned until `backfill` starts a container; `nightly` then keeps it current. Validate on a bounded
-window first (one --container with a small --phase-a-days) before an unrestricted backfill.
+window first (one --container, a small --phase-a-days, --phases a) before an unrestricted backfill.
 
 Every run then derives: the GPU steps as a separate job (GPU_RUN, e.g. "gpuq -L pb-derive -G 1", so no GPU is held
 while the LLM assigns; in-process when unset), then titles through the LLM.
@@ -91,7 +91,7 @@ async def backfill_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
     for c in containers:
         await P.start_container(conn, c, since)
     pending_a = await _streams(url, llm, run_id, tally, containers, "a", deadline)
-    ready_b = [c for c in containers if c not in pending_a]
+    ready_b = [c for c in containers if c not in pending_a] if args.phases == "ab" else []
     pending_b = await _streams(url, llm, run_id, tally, ready_b, "b", deadline)
     seams, seam_stats = 0, {}
     for (c,) in await (await conn.execute(
@@ -239,6 +239,7 @@ def main() -> None:
     b.add_argument("--budget", type=float, required=True, help="hours")
     b.add_argument("--container", type=int, action="append")
     b.add_argument("--phase-a-days", type=float, default=30.0)
+    b.add_argument("--phases", choices=("a", "ab"), default="ab", help="a: recent window only (bounded validation)")
     r = sub.add_parser("rebuild")
     r.add_argument("--container", type=int, action="append", required=True)
     r.add_argument("--since", type=_date, required=True)
