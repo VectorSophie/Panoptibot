@@ -1,0 +1,14 @@
+[Unit]
+Description=Panoptibot /recall query embeddings (spec 2, section 8), CPU only
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/panoptibot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# EMBED_BIND (this host's Tailscale address), EMBED_PORT and EMBED_TOKEN come from .env.analysis
+ExecStart=%h/.local/bin/uv run --frozen --no-dev --extra analysis panoptibot-analysis serve-embed
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

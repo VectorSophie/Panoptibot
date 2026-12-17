@@ -14,6 +14,8 @@ HELP_TEXT = """**Panoptibot**: this server's cultural observatory and memory.
 
 **Admins** (admin channel)
 - `/health`: storage, ingestion, heartbeat and gate status
+- `/recall`: find past conversations by meaning, with quotes and jump links
+- `/corrections`: review audit proposals; merge, split, move, relate or unrelate conversations
 
 More is coming once the archive is rebuilt: lore, chronicle, the weekly observer."""
 

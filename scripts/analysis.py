@@ -9,6 +9,7 @@
                                                      start containers, then phase A, phase B and the seam rebuild
   panoptibot-analysis rebuild --container ID --since DATE [--until DATE]
   panoptibot-analysis stats                          counts: decisions, flags, sizes, reply checks, titles, backlog
+  panoptibot-analysis serve-embed                    /recall query embeddings on the CPU (EMBED_BIND, EMBED_PORT, EMBED_TOKEN)
   panoptibot-analysis derive --run ID                vectors, subtopics, relations (GPU; started by the runs above)
 
 Nothing is assigned until `backfill` starts a container; `nightly` then keeps it current. Validate on a bounded
@@ -341,9 +342,17 @@ def main() -> None:
     r.add_argument("--since", type=_date, required=True)
     r.add_argument("--until", type=_date)
     r.add_argument("--budget", type=float, default=24.0, help=argparse.SUPPRESS)
+    sub.add_parser("serve-embed")
     d = sub.add_parser("derive")
     d.add_argument("--run", type=int, required=True)
     args = ap.parse_args()
+    if args.command == "serve-embed":
+        from panoptibot.analysis.embed import serve
+
+        if not env("EMBED_TOKEN"):
+            sys.exit("EMBED_TOKEN is not set")
+        serve(env("EMBED_BIND", "127.0.0.1"), int(env("EMBED_PORT", "8460")), env("EMBED_TOKEN"))
+        return
     url = env("ANALYSIS_DATABASE_URL")
     if not url:
         sys.exit("ANALYSIS_DATABASE_URL is not set")

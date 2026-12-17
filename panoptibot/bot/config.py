@@ -23,6 +23,8 @@ class Settings:
     log_retention_days: int
     command_rate_limit_count: int
     command_rate_limit_window: int
+    embed_url: str = ""      # /recall: the GPU host's query embedding endpoint (spec 2, section 8)
+    embed_token: str = ""
 
 
 def _required(name: str) -> str:
@@ -51,6 +53,8 @@ def load_settings(*, require_discord: bool = True) -> Settings:
         log_retention_days=int(os.getenv("LOG_RETENTION_DAYS", "30")),
         command_rate_limit_count=int(os.getenv("COMMAND_RATE_LIMIT_COUNT", "4")),
         command_rate_limit_window=int(os.getenv("COMMAND_RATE_LIMIT_WINDOW", "60")),
+        embed_url=os.getenv("EMBED_URL", ""),
+        embed_token=os.getenv("EMBED_TOKEN", ""),
     )
     (settings.logs_dir / "errors").mkdir(parents=True, exist_ok=True)
     return settings
