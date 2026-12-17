@@ -7,6 +7,7 @@ vector per message (payload: container, conversation, time). Counts and ids only
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import Counter, defaultdict
 from typing import Callable
@@ -27,6 +28,7 @@ TITLE_MIN_SIZE = 3
 TITLE_SHOWN = 120
 TITLE_TEXT_MAX = 400
 TITLE_ATTEMPTS = 3
+TITLE_BATCH = 16
 EMBED_BATCH = 512
 
 Encode = Callable[[list[str]], np.ndarray]  # texts -> normalised vectors
@@ -199,45 +201,51 @@ async def write_titles(conn: psycopg.AsyncConnection, model: JsonModel, run_id: 
                        deadline: float | None = None) -> dict[str, int]:
     stats: Counter = Counter()
     by_conv = await members(conn, conv_ids)
-    for cid in conv_ids:
-        if deadline is not None and time.monotonic() > deadline:
-            stats["titles_deferred"] += 1
-            continue
-        ms = by_conv.get(cid, [])
-        if len(ms) < TITLE_MIN_SIZE:  # too small to describe: clear any old text so it is not retried nightly
-            await conn.execute("UPDATE analysis.conversations SET title = NULL, description = NULL,"
-                               " text_source_ids = '{}', text_stale = false WHERE id = %s", (cid,))
-            continue
-        subs = await (await conn.execute(
-            "SELECT s.id, array_agg(sm.message_id ORDER BY sm.message_id) FROM analysis.subtopics s"
-            " JOIN analysis.subtopic_members sm ON sm.subtopic_id = s.id WHERE s.conversation_id = %s AND s.level = 1"
-            " GROUP BY s.id ORDER BY min(sm.message_id)", (cid,))).fetchall()
-        prompt, local = title_prompt(ms, [g for _, g in subs])
-        out = None
-        for attempt in range(TITLE_ATTEMPTS):
-            out = await model.json(prompt, TITLE_SCHEMA, think=False, max_tokens=2000, temperature=0.3 * attempt)
-            if out is not None and isinstance(out.get("title"), str) and isinstance(out.get("evidence"), list):
-                break
+    lock = asyncio.Lock()
+
+    async def one(cid: int) -> None:
+            if deadline is not None and time.monotonic() > deadline:
+                stats["titles_deferred"] += 1
+                return
+            ms = by_conv.get(cid, [])
+            if len(ms) < TITLE_MIN_SIZE:  # too small to describe: clear any old text so it is not retried nightly
+                async with lock:
+                    await conn.execute("UPDATE analysis.conversations SET title = NULL, description = NULL,"
+                                       " text_source_ids = '{}', text_stale = false WHERE id = %s", (cid,))
+                return
+            subs = await (await conn.execute(
+                "SELECT s.id, array_agg(sm.message_id ORDER BY sm.message_id) FROM analysis.subtopics s"
+                " JOIN analysis.subtopic_members sm ON sm.subtopic_id = s.id WHERE s.conversation_id = %s AND s.level = 1"
+                " GROUP BY s.id ORDER BY min(sm.message_id)", (cid,))).fetchall()
+            prompt, local = title_prompt(ms, [g for _, g in subs])
             out = None
-        if out is None:
-            stats["titles_failed"] += 1
-            continue
-        evidence = [local[k] for k in out["evidence"] if isinstance(k, int) and k in local]
-        description = out.get("description") if evidence else None  # ungrounded descriptions are dropped
-        stats["titles_written"] += 1
-        stats["descriptions_ungrounded"] += description is None
-        async with conn.transaction():
-            await lock_sources(conn, list(local.values()))
-            await conn.execute(
-                "UPDATE analysis.conversations SET title = %s, description = %s, text_source_ids = %s,"
-                " text_stale = false, run_id = %s, updated_at = now() WHERE id = %s",
-                (str(out["title"])[:200], description and str(description)[:600], sorted(local.values()), run_id, cid))
-            for item in out.get("subtopics") or []:
-                k = item.get("group") if isinstance(item, dict) else None
-                if isinstance(k, int) and 0 <= k < len(subs) and isinstance(item.get("title"), str):
-                    sources = sorted(set(subs[k][1]) & set(local.values()))
-                    if sources:
-                        await conn.execute("UPDATE analysis.subtopics SET title = %s, text_source_ids = %s,"
-                                           " text_stale = false WHERE id = %s", (item["title"][:200], sources, subs[k][0]))
-                        stats["subtopic_titles"] += 1
+            for attempt in range(TITLE_ATTEMPTS):
+                out = await model.json(prompt, TITLE_SCHEMA, think=False, max_tokens=2000, temperature=0.3 * attempt)
+                if out is not None and isinstance(out.get("title"), str) and isinstance(out.get("evidence"), list):
+                    break
+                out = None
+            if out is None:
+                stats["titles_failed"] += 1
+                return
+            evidence = [local[k] for k in out["evidence"] if isinstance(k, int) and k in local]
+            description = out.get("description") if evidence else None  # ungrounded descriptions are dropped
+            stats["titles_written"] += 1
+            stats["descriptions_ungrounded"] += description is None
+            async with lock, conn.transaction():   # tasks share the connection: one writer at a time
+                await lock_sources(conn, list(local.values()))
+                await conn.execute(
+                    "UPDATE analysis.conversations SET title = %s, description = %s, text_source_ids = %s,"
+                    " text_stale = false, run_id = %s, updated_at = now() WHERE id = %s",
+                    (str(out["title"])[:200], description and str(description)[:600], sorted(local.values()), run_id, cid))
+                for item in out.get("subtopics") or []:
+                    k = item.get("group") if isinstance(item, dict) else None
+                    if isinstance(k, int) and 0 <= k < len(subs) and isinstance(item.get("title"), str):
+                        sources = sorted(set(subs[k][1]) & set(local.values()))
+                        if sources:
+                            await conn.execute("UPDATE analysis.subtopics SET title = %s, text_source_ids = %s,"
+                                               " text_stale = false WHERE id = %s", (item["title"][:200], sources, subs[k][0]))
+                            stats["subtopic_titles"] += 1
+
+    for k in range(0, len(conv_ids), TITLE_BATCH):
+        await asyncio.gather(*map(one, conv_ids[k:k + TITLE_BATCH]))
     return dict(stats)
