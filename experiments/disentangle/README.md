@@ -35,6 +35,7 @@ actually measured; anything not yet run says so.
 | `analysis.py` | explicit vs implicit links, hidden-reply evaluation, sessions, size vs purity, splitting |
 | `judge.py` | LLM coherence judge for large conversations, validated on IRC gold |
 | `pick_windows.py` | choose Discord sample windows (counts only) |
+| `label_windows.py` | choose the blind labelling stretches (counts only) |
 | `features.py` | the six downstream views (Recall, Catch-up, Chronicle, Lore Evolution, Culture Atlas, Weekly Observer) |
 | `report.py` | private interactive report |
 | `annotate.py` | assisted annotation UI (blind and assisted modes) |
@@ -521,9 +522,42 @@ points on each of the 48 audited conversations.
 - Recommended architecture: see "Architecture recommendation" above.
 - Status: complete as a spike (2026-12-16). The production design starts from the
   [analysis core roadmap](../../docs/superpowers/plans/2026-12-16-analysis-core-roadmap.md).
-- Not run: blind human labels (the annotation UI is ready, `annotate.py --mode blind`), which are
-  the only Discord ground truth for false merges and fragmentation.
+- Blind human labels, the only Discord ground truth for false merges and fragmentation: prepared 2026-12-17, not
+  yet labelled. See "Blind labelling exercise" below.
 - Reproducing the Discord part: `pick_windows.py` (window choice, counts only), `data.py fetch` on each samples file,
   then `encode.py embed`, `retrieval.py pairs/collect`, `linkmodel.py stage1/stage2`, `llm_dla.py ... [--retrieve]`
   on `discord` and `discord-masked`, `graph.py build`, `analysis.py masked`, `convmem.py prep/eval`, `oracle.py` and `oracle.py diagnose`,
   `judge.py validate/discord/agree`, `titles.py`, `features.py prep`, `report.py`.
+
+## Blind labelling exercise (prepared 2026-12-17, not yet labelled)
+
+The admins label 120 messages (two stretches of 60, each with 30 messages of context before it) without seeing any
+model output. This is spec 2's human evaluation. It is scored when labels exist, and implementation does not wait
+for it.
+
+`label_windows.py` chose the stretches from the Qwen4 thinking run's partition (counts only):
+
+| stretch | messages | why |
+|---|---|---|
+| sample1 #485 to #544 | 60 | where the run's largest conversation (297 of 614 messages) holds closest to half the targets (29 of 60), so the long-conversation reading and a split differ most |
+| sample3 #818 to #877 | 60 | seeded random (seed 0), ordinary traffic across activity sessions |
+
+Sample1's stretch is chosen for disagreement, so its scores describe the hard case and are reported separately,
+never pooled with sample3's.
+
+On the GPU host, from `<lab>/code`, with the lab environment loaded:
+
+```bash
+python annotate.py --sample sample1 --start 485 --count 60 --context 30 --annotator <name> --mode blind
+python annotate.py --sample sample3 --start 818 --count 60 --context 30 --annotator <name> --mode blind
+ssh -L 8765:127.0.0.1:8765 <gpu-host>          # then open http://127.0.0.1:8765
+```
+
+For each target message, the labeller picks the earlier message or messages it continues, marks it as starting a new
+conversation or as ambient, and marks uncertain cases. A stretch takes about 20 to 30 minutes, which is an estimate,
+not a measurement. Labels are saved to `private/labels.<name>.json` (mode 0600). Two annotators labelling
+independently give inter-annotator agreement.
+
+Scoring: `report.py` section 2b scores every method on blind labels only (link F, VI with merge and split, 1-1, EM
+F1, interrupted kept, singletons) and adds agreement when two annotators labelled the same messages. Once the stage
+2 pipeline exists, it is scored on the same labels. Metrics are copied here, and examples stay in the private report.
