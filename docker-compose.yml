@@ -36,11 +36,18 @@ services:
       PANOPTIBOT_HOME: /data
       LOGS_DIR: /data/logs
       SCOPE_PATH: /app/scope.toml
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # /recall: the embedding tunnel listens on the docker0 address
     volumes:
       - panoptibot-data:/data
       - ${SCOPE_FILE:-./scope.toml}:/app/scope.toml:ro
+
+  # /recall (spec 2, section 8): the GPU host serves query embeddings on its loopback only; this forwards them into
+  # the compose network over SSH, the one path the tailnet allows. Enable with COMPOSE_PROFILES=recall and GPU_SSH.
+  embed-tunnel:
+    build: ./deploy/embed-tunnel
+    restart: unless-stopped
+    profiles: ["recall"]
+    environment:
+      GPU_SSH: ${GPU_SSH:-}
 
 volumes:
   pg-data:
