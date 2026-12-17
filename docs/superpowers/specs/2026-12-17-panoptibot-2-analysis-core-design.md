@@ -227,8 +227,9 @@ For each target message, the job promotes the spike's DLA+SC assigner (`llm_dla.
 - Messages carry their explicit reply target and mentions, as in the spike. The reply is evidence for the model. It
   does not force membership.
 - Model: Qwen4-35B-A3B FP8 (`Qwen/Qwen4-35B-A3B-FP8`, revision 7e689cc8), served as in the spike's configuration of
-  record, with thinking on, temperature 0, and a JSON schema (`dialogue`, `is_new`, `reason` of at most 160
-  characters). Thinking content is discarded on receipt.
+  record, with thinking on, temperature 0, and the spike's JSON schema (`is_new_dialogue`, `dialogue_id`, `reason`;
+  the reason is cut to 160 characters). Thinking content is discarded on receipt. Utterances are numbered locally
+  within each prompt rather than by message id.
 - Ambient: a self-linked message that is very short, reaction-like or attachment-only gets `decision = ambient`.
   The rule is the spike's.
 - Flags:
@@ -238,8 +239,9 @@ For each target message, the job promotes the spike's DLA+SC assigner (`llm_dla.
   - `uncertain` when any flag is set.
   - No confidence score is invented. A calibrated one can be added later if it is measured on IRC dev.
 - Pinned assignments (from corrections) are shown as context and never changed.
-- Writes: per container, in short transactions of up to 50 assignments, together with the container cursor. A crash
-  loses at most one batch, and the `FOR SHARE` locks of the insert guard are held only briefly.
+- Writes: one assignment per transaction, together with the container cursor (amended during implementation from
+  batches of 50: the LLM call per message dominates the cost, so per-message commits cost nothing measurable and a
+  crash loses at most one decision). The `FOR SHARE` locks of the insert guard are held only briefly.
 
 ### 6.3 Conversation memory
 
@@ -257,7 +259,10 @@ run, and the IRC regression gate (section 9) measures the default. The learned c
 ### 6.4 Embeddings, subtopics, relations
 
 - Embeddings: Qwen3-Embedding-4B (revision 5cf2132a, bf16, transformers) for every message that is new or
-  re-embedded because of an edit. The input is the message text. Vectors go to `pb_messages`. If memory is tight,
+  re-embedded because of an edit. The input is the message text, as a document without an instruction. A message
+  needs a vector when it is assigned and has no point, so an edit (which queues a purge) is re-embedded on its own.
+  Subtopics and relations re-embed member messages in memory in the spike's format (instructed, `name: text`), so
+  the spike's thresholds carry over and no conversation-level vector is stored that could outlive its messages. Vectors go to `pb_messages`. If memory is tight,
   Qwen3-Embedding-0.6B (tied with 4B in the spike) is the configured fallback, and the run records which model it
   used.
 - Subtopics are computed for conversations of 12 or more messages whose membership changed. The method is
@@ -301,6 +306,20 @@ in order:
 3. Embed new and stale messages, then run the Qdrant backstops.
 4. Recompute subtopics, relations and titles for touched conversations, and regenerate stale text anywhere.
 5. Reapply accepted corrections, null reasons older than 30 days, finish the run, and unload the models it loaded.
+
+Implementation notes (amended 2026-12-17):
+
+- `nightly` processes only containers that a backfill has started. Before the first backfill it assigns nothing, so
+  the timer can run safely while the pipeline is validated on bounded windows. Containers created after the
+  backfill began start on their own at their first message.
+- Steps 3 and 4 work from `conversations.text_stale`, which every membership change, edit and deletion sets and
+  which titles clear. Work a run did not finish carries over.
+- The GPU steps (embeddings, subtopics, relations) run as a separate gpuq job (`GPU_RUN`, one GPU), so no GPU is
+  held while the LLM assigns. LLM calls go through llama-swap, whose models reserve their own GPU through gpuq. A
+  run unloads a model only if it loaded it. The point sweep needs no GPU and runs every night.
+- Every run records its configuration in `runs.config` (model and revision, prompt hash, window, memory and
+  budget) and its counts and resources (LLM calls, tokens, retries, decisions and flags, vectors, subtopics,
+  relations, titles, wall and GPU time, peak GPU memory) in `runs.counts` and `runs.resources`.
 
 Other runs:
 
