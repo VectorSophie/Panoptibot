@@ -132,8 +132,10 @@ Each phase ends with a check that has to pass before the next starts.
    recorded; deleting a message and opting out a member remove its derived rows and vectors in tests.
 2. Conversation graph pipeline. Embedding into Qdrant, incremental assignment with conversation memory, assembly,
    hierarchy, titles, audit, as a nightly batch over the 30-day analysis window, then once over the full history.
-   Exit: IRC regression within a point of the spike's EM F1; the natural samples reproduce the spike's structure;
-   measured nightly cost; blind labels collected and scored.
+   Exit (as amended in spec 2, section 9): IRC exact-match F1 within a point of the spike's 56.6; every explicit reply
+   edge preserved, with membership agreement reported as a diagnostic; bounded samples before any backfill;
+   measured nightly cost. Blind labels are scored when available; until then nothing is described as validated on
+   this server's chat.
 3. Corrections and review. Correction operations and their application; admin acceptance of audit proposals; the
    private review page reading the production graph. Exit: an accepted correction survives a rerun, and the
    observation it touched is unchanged.
