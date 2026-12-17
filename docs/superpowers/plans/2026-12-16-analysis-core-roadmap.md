@@ -136,6 +136,9 @@ Each phase ends with a check that has to pass before the next starts.
    edge preserved, with membership agreement reported as a diagnostic; bounded samples before any backfill;
    measured nightly cost. Blind labels are scored when available; until then nothing is described as validated on
    this server's chat.
+   Status 2026-12-17: implemented on `analysis-core/production` except the weekly GLM audit, which writes proposed
+   corrections and is built with phase 3. IRC gate passed (exact-match F1 59.5). One bounded live window passed
+   (686 messages of one channel, every explicit reply in `reply_links`). The full backfill has not started.
 3. Corrections and review. Correction operations and their application; admin acceptance of audit proposals; the
    private review page reading the production graph. Exit: an accepted correction survives a rerun, and the
    observation it touched is unchanged.

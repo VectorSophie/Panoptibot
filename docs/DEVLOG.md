@@ -270,3 +270,57 @@ Spec 2 pivoted from time-sliced episodes to conversations as the base unit, deci
   - the watchdog reports nothing failing;
   - the nightly backup job's dump includes the analysis schema and restores.
 - Production now runs `analysis-core/production`, not `master`.
+
+## 2026-12-17: stage 2 implemented; IRC gate and one bounded live window passed
+
+- The pipeline is runtime code in `panoptibot/analysis/`:
+  - the assigner is the spike's DLA+SC with conversation memory: the reply parent's conversation, plus the top
+    participant and recency candidates of the last 7 days, rendered in full with neutral wording;
+  - incremental per-container streams commit each decision with its cursor, stop at a budget and resume;
+  - 30-day reconciliation of late and edited messages;
+  - backfill phases A and B with a seam rebuild, and rebuilds with stable-id inheritance, lineage and pinned
+    assignments;
+  - derive steps: vectors into Qdrant, Leiden subtopics, centroid relations and grounded titles, for conversations
+    marked `text_stale`;
+  - `stats` prints counts only.
+- Implementation choices, written into spec 2 (section 6). The amendments landed in commit 591e7a2, whose message
+  names only the `--phases` flag.
+  - one assignment per transaction instead of batches of 50;
+  - nightly assigns only containers a backfill started, so the timer is safe before validation;
+  - the GPU steps run as their own gpuq job;
+  - graph steps re-embed in the spike's format in memory, so no conversation-level vector outlives its messages.
+- Not built yet: the weekly GLM audit. It writes proposed corrections, so it moves to stage 3 with them.
+- Migration 004 (the backfill seam and phase B cursor) deployed with a pre-deploy dump and `lock_timeout`. The bot
+  was rebuilt and restarted; its heartbeats and ingestion were normal afterwards.
+- IRC regression gate (`prod_check.py irc`, the production code unchanged, Qwen4-35B-A3B FP8 thinking through
+  llama-swap):
+  - pooled exact-match F1 59.5 (P 59.2, R 59.7) on 5,000 messages; the threshold is 55.6 and the spike's plain
+    window reached 56.6;
+  - 5,404 calls, 0 retries, 37.7M prompt tokens, 39 minutes at 10-way concurrency;
+  - the code executed was 263bb4a. The harness of that commit stamped the commit at the end of the run, after the
+    checkout had moved; this is fixed, and the result file is corrected.
+- Pinned Discord samples. These are diagnostics without gold. Reply counts come from `prod_check`, which counts 326
+  replies on sample3 where the spike's `reply_check.py` counted 324.
+  - sample3: replies kept in their parent's conversation 326/326, the spike's Qwen4 run 321/326 by the same count.
+    The long-range bins are 4/4, 3/3 and 5/5 (spike 2/4, 0/3, 1/5). 44 conversations (spike 54). ARI against the
+    spike's run 81.1.
+  - sample1: 150/150 (spike 149/150), 24 conversations (spike 22), ARI 46.9.
+  - sample2: 20/21 (spike 20/21), 10 conversations, ARI 83.0.
+  - The sample harness first multiplied ARI by 100 twice. That is fixed, and the saved private results are corrected.
+- One bounded live window: the busiest channel of the last 3 days, phase A only, a 2-hour budget.
+  - 686 messages: 623 joins, 62 new, 1 ambient. 63 conversations; the largest has 101 messages.
+  - No schema retries and no `reply_elsewhere`.
+  - All 127 explicit replies with both ends assigned appear in `reply_links` (the mandatory check), and all 127
+    share a conversation.
+  - Derived: 46 titles, all with valid evidence; 166 subtopics; 27 `continues` and 3 `related_topic` relations; 686
+    vectors.
+  - Cost: 25 minutes of wall time (732 LLM calls, 4.3M prompt tokens) and a 38-second gpuq derive job at 11.5 GiB
+    peak.
+  - The channel's 204k older messages (phase B) are untouched. The nightly now keeps this one channel current.
+- Found during validation:
+  - llama-swap answers 429 when a model is at its per-model limit (10). The client now waits out 429s for up to an
+    hour instead of failing after the spike's 8-minute schedule.
+  - 27 of 30 relations in one busy channel are `continues`. The spike's rule only needs shared participants and a
+    30-minute gap, which a small server meets easily. Worth reviewing with the labels.
+- Status: validated on IRC only. Nothing is described as validated on this server's chat until the blind labels
+  are scored. The full backfill has not started.

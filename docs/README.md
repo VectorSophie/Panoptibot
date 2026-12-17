@@ -16,7 +16,8 @@
      [roadmap](superpowers/plans/2026-12-16-analysis-core-roadmap.md) and the
      [disentanglement spike](../experiments/disentangle/README.md). Being implemented. Chronicle, Lore Evolution
      and Culture Atlas get their own product designs later. Stage 1 [plan](superpowers/plans/2026-12-17-analysis-core-stage-1.md):
-     deployed 2026-12-17.
+     deployed 2026-12-17. Stage 2 (pipeline): implemented, IRC gate and one bounded live window passed; runbook in
+     [deploy.md](deploy.md#analysis-pipeline-spec-2-stage-2-migration-run-2026-12-17).
   3. Public surface: The Weekly Observer, recall, time capsule. Not written.
 - Analysis methods, models and evaluation: measured so far only in the experimental spike. Production pages come
   with spec 2, holding only measured results.

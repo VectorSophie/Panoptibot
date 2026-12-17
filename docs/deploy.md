@@ -248,6 +248,42 @@ DROP OWNED BY panoptibot_analysis; DROP ROLE panoptibot_analysis;
 
 Then disable `panoptibot-analysis.timer` on the GPU host and redeploy the previous release of the bot.
 
+## Analysis pipeline (spec 2, stage 2; migration run 2026-12-17)
+
+Migration 004 adds the backfill seam and phase B cursor to `analysis.containers`. Deploy it like 003: dump, build,
+`init-db` with `lock_timeout`, restart. It added three columns to an empty table.
+
+On the GPU host, install the analysis extra (torch, transformers, igraph, leidenalg) and add the pipeline settings
+to `.env.analysis`. `GPU_RUN` makes the embedding and graph steps a separate gpuq job on one GPU; the LLM is reached
+through llama-swap, which reserves its own GPU.
+
+```bash
+git pull && uv sync --frozen --no-dev --extra analysis
+cat >> .env.analysis <<'ENVFILE'
+LLM_ENDPOINT=http://<llama-swap>/v1
+LLM_MODEL=Qwen4-35B-A3B
+LLM_CONCURRENCY=4
+CONTAINER_CONCURRENCY=4
+GPU_RUN=gpuq -L pb-derive -G 1
+HF_HOME=<shared Hugging Face cache>
+HF_HUB_OFFLINE=1
+ENVFILE
+cp deploy/systemd/panoptibot-analysis.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+uv run --frozen --no-dev --extra analysis panoptibot-analysis check   # now also checks the LLM endpoint
+```
+
+The nightly run assigns nothing until a backfill starts a container, so the timer is safe to leave on. Validate in
+this order, reading `panoptibot-analysis stats` (counts only) after each step:
+
+1. `experiments/disentangle/prod_check.py irc` (gate: pooled exact-match F1 of at least 55.6) and
+   `prod_check.py discord-sample1` to `sample3` (diagnostics), in the lab.
+2. One bounded live window: `panoptibot-analysis backfill --container <id> --phase-a-days 1 --phases a --budget 2`.
+3. Only then the full backfill, in nightly budgets: `panoptibot-analysis backfill --budget <hours>`.
+
+Rollback of the pipeline's data, keeping the schema: stop the timer, then
+`TRUNCATE analysis.runs, analysis.containers, analysis.conversations CASCADE` as the owner, and delete the
+`pb_messages` collection in Qdrant. Rollback of migration 004: drop its three columns and its `schema_migrations` row.
+
 ## Spec 1 is done when
 
 - The full history is backfilled for all in-scope channels (the `/health` line `backfill: X/Y channels done` reads Y/Y).

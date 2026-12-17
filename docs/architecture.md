@@ -62,23 +62,30 @@ flowchart TB
 
 Commands after spec 1: `/health` (admins), `/privacy show | optout | optin`, `/help`.
 
-## Analysis core (spec 2, stage 1 of 4 implemented)
+## Analysis core (spec 2, stages 1 and 2 of 4 implemented)
 
 [Spec 2](superpowers/specs/2026-12-17-panoptibot-2-analysis-core-design.md) turns observations into a conversation
-graph kept as revisable analytical state. Implemented so far (stage 1, deployed 2026-12-17):
+graph kept as revisable analytical state. Implemented so far:
 
-- **The `analysis` schema** (migration 003): runs with provenance, per-container cursors, conversations,
-  assignments with structured evidence and flags, lineage, subtopics, relations, audits, corrections and the vector
-  purge queue. No table holds message text. Explicit replies are not copied: the `reply_links` view joins
-  `v_messages.reply_to_id` to the current assignments.
+- **The `analysis` schema** (migrations 003 and 004): runs with provenance, per-container cursors (phase A from the
+  seam forward, phase B for older history), conversations, assignments with structured evidence and flags,
+  lineage, subtopics, relations, audits, corrections and the vector purge queue. No table holds message text.
+  Explicit replies are not copied: the `reply_links` view joins `v_messages.reply_to_id` to the current assignments.
 - **The `panoptibot_analysis` role** for the GPU host: reads the three views, writes analysis tables, may only
   propose corrections, and cannot see raw tables, `heartbeat` or the purge queue.
 - **Privacy propagation in the database.** Statement-level triggers on `messages` call `analysis.forget` in the
   same transaction as a deletion, withholding or scope removal (and invalidate on edits). Insert guards lock the
   source messages (`analysis.lock_sources`), so a message deleted while the pipeline computes is never written.
   The bot drains the purge queue into Qdrant every 5 minutes.
+- **The pipeline** (stage 2, `panoptibot-analysis` on the GPU host). Per container, in message order, the Qwen4
+  assigner (`assign.py`, the spike's DLA+SC with conversation memory) puts each message into a conversation or
+  starts one, committing each decision with the cursor. `nightly` reconciles late and edited messages of the last
+  30 days and continues started containers; `backfill` starts containers and walks phase A, phase B and the seam;
+  `rebuild` reassigns a range with stable-id inheritance and lineage, leaving pinned assignments alone. The derive
+  steps (`derive.py`) then embed messages into Qdrant, compute subtopics and relations, and write grounded titles
+  for conversations marked `text_stale`; the GPU part runs as its own gpuq job. `stats` prints counts.
 - **Health.** A finished run beats the `analysis` heartbeat through a trigger; `/health` and the watchdog read it.
-  `panoptibot-analysis` (GPU host) records runs and checks its role; the pipeline stages come in stage 2.
 
-Modules: `panoptibot/analysis/` (`store.py` runs and locking, `vectors.py` Qdrant purge), `scripts/analysis.py`.
+Modules: `panoptibot/analysis/` (`store.py` runs and locking, `assign.py`, `llm.py`, `pipeline.py`, `derive.py`,
+`embed.py`, `vectors.py`), `scripts/analysis.py`. GPU dependencies are the optional extra `analysis`.
 The spike code in `experiments/disentangle/` stays separate and is never imported by runtime code.
