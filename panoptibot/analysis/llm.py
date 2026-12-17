@@ -9,7 +9,9 @@ from typing import Any
 
 import aiohttp
 
-BACKOFF = (5, 15, 30, 60, 120, 240)
+BACKOFF = (5, 15, 30, 60, 120, 240)   # connection errors and 502/503, as in the spike
+BUSY_PATIENCE = 3600.0                 # 429 (llama-swap at its per-model limit): keep waiting up to an hour
+BUSY_MAX_WAIT = 60.0
 
 
 @dataclass(slots=True)
@@ -45,8 +47,9 @@ class LLM:
         await self._session.close()
 
     async def json(self, prompt: str, schema: dict, *, think: bool, max_tokens: int, temperature: float = 0.0) -> dict | None:
-        """One call; returns the parsed object, or None when the output is not valid JSON. Rate limits and connection
-        errors are retried with backoff, as in the spike."""
+        """One call; returns the parsed object, or None when the output is not valid JSON. Connection errors and
+        502/503 are retried with the spike's backoff; 429 (the endpoint busy with other work) is waited out for up to
+        BUSY_PATIENCE seconds."""
         assert self._session is not None and self._sem is not None
         body = {
             "model": self.model, "messages": [{"role": "user", "content": prompt}], "temperature": temperature,
@@ -55,22 +58,32 @@ class LLM:
             "chat_template_kwargs": {"enable_thinking": think},
         }
         loop = asyncio.get_running_loop()
-        for attempt, wait in enumerate((*BACKOFF, None)):
+        failures, busy_waited = 0, 0.0
+        while True:
             try:
                 async with self._sem:
                     started = loop.time()
                     async with self._session.post(f"{self.endpoint}/chat/completions", json=body) as r:
-                        if r.status in (429, 502, 503) and wait is not None:
-                            raise aiohttp.ClientResponseError(r.request_info, (), status=r.status)
-                        r.raise_for_status()
-                        data = await r.json()
+                        if r.status == 429 and busy_waited < BUSY_PATIENCE:
+                            busy = True
+                        else:
+                            busy = False
+                            r.raise_for_status()
+                            data = await r.json()
                     self.usage.seconds += loop.time() - started
-                break
-            except (aiohttp.ClientConnectionError, aiohttp.ClientResponseError, asyncio.TimeoutError) as exc:
-                if wait is None or (isinstance(exc, aiohttp.ClientResponseError) and exc.status not in (429, 502, 503)):
+                if not busy:
+                    break
+                # the endpoint is at its concurrency limit (shared with other users): wait, without giving up early
+                wait = min(BUSY_MAX_WAIT, 5 * 2 ** min(failures, 4))
+                busy_waited += wait
+            except (aiohttp.ClientConnectionError, asyncio.TimeoutError, aiohttp.ClientResponseError) as exc:
+                transient = not isinstance(exc, aiohttp.ClientResponseError) or exc.status in (502, 503)
+                if not transient or failures >= len(BACKOFF):
                     raise
-                self.usage.retries += 1
-                await asyncio.sleep(wait)
+                wait = BACKOFF[failures]
+            failures += 1
+            self.usage.retries += 1
+            await asyncio.sleep(wait)
         self.usage.calls += 1
         usage = data.get("usage") or {}
         self.usage.prompt_tokens += int(usage.get("prompt_tokens", 0))
