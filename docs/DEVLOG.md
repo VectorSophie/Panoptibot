@@ -239,3 +239,34 @@ Spec 2 pivoted from time-sliced episodes to conversations as the base unit, deci
     heartbeat through a trigger, and `/health` and the watchdog show it.
 - `.env.*` files are now gitignored. Before this, only `.env` was ignored, so the `.env.watchdog` file inside the
   GPU host's checkout was not.
+
+## 2026-12-17: stage 1 deployed
+
+- Stage 2 gates corrected before deploying:
+  - Explicit reply edges must all be preserved, but their endpoints need not share a conversation. The spike's 316
+    of 324 on sample3 is a comparative diagnostic, not a target.
+  - The 55.6 threshold is pooled exact-match F1 on the Ubuntu IRC test set, singletons excluded.
+  - Bounded samples come before any historical backfill.
+- Repository hygiene, before pushing the three branches:
+  - `.env.watchdog` was never committed on any ref.
+  - No credentials, hostnames, tailnet addresses or emails in the 7,376 added lines.
+  - The 17- to 20-digit numbers are hash fragments in `uv.lock`.
+  - On the GPU host, counts only: none of the 4,078 sample messages of 25 or more characters appears verbatim, none of
+    their 8-word runs, no probe topic and no author name. No benchmark data, labels or private reports are tracked.
+- Pre-deploy dump restored into a scratch Postgres with identical counts (405k messages), and mirrored to the GPU
+  host.
+- Rehearsal on that restored copy:
+  - migration in 22 ms;
+  - about 15% trigger overhead on a 205k-row bulk update;
+  - a whole-channel deletion with `forget` in 3.3 s;
+  - rollback (dropping the schema removes both triggers) leaves observations unchanged, and re-applying works.
+- Deployed:
+  - `init-db` with `lock_timeout=5s` applied 003 and created `panoptibot_analysis`, then the bot was rebuilt;
+  - the GPU host's checkout moved to the branch, gained `.env.analysis`, and passes `panoptibot-analysis check`;
+  - the nightly timer runs at 04:00 KST, and run 1 beat the `analysis` heartbeat.
+- Verified on the live system:
+  - heartbeats fresh, live and reconciler ingestion continuing, no errors since the restart;
+  - `/health` renders the new lines;
+  - the watchdog reports nothing failing;
+  - the nightly backup job's dump includes the analysis schema and restores.
+- Production now runs `analysis-core/production`, not `master`.

@@ -100,4 +100,4 @@ Met in tests:
 - the role has exactly the section 4.2 privileges, except `EXECUTE` on `analysis.apply_correction`, which comes with
   that function in stage 3.
 
-Deployment follows the deploy runbook's analysis store section, once the admins approve it.
+Deployed 2026-12-17 following the deploy runbook's analysis store section (see the devlog).
