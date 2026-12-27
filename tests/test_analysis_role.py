@@ -39,6 +39,8 @@ class AnalysisRoleTest(unittest.IsolatedAsyncioTestCase):
             ) as an:
                 self.assertEqual(await (await an.execute("SELECT id FROM v_messages")).fetchall(), [(100,)])
                 await an.execute("SELECT * FROM v_reactions, v_members")
+                self.assertEqual(await (await an.execute("SELECT id, name FROM v_channels")).fetchall(),
+                                 [(1, "general")])   # the out-of-scope channel is not visible
                 for table in (*RAW_TABLES, "heartbeat", "analysis.vector_purge"):
                     with self.assertRaises(psycopg.errors.InsufficientPrivilege, msg=table):
                         await an.execute(f"SELECT * FROM {table}")

@@ -4,7 +4,7 @@ import psycopg
 from psycopg import sql
 
 ML_ROLE = "panoptibot_ml"
-ML_READABLE = ("v_messages", "v_reactions", "v_members", "heartbeat")
+ML_READABLE = ("v_messages", "v_reactions", "v_members", "v_channels", "heartbeat")
 
 
 async def _ensure_login_with_views(
@@ -39,7 +39,7 @@ async def ensure_ml_role(conn: psycopg.AsyncConnection, password: str, *, role: 
 
 
 ANALYSIS_ROLE = "panoptibot_analysis"
-ANALYSIS_READABLE = ("v_messages", "v_reactions", "v_members")
+ANALYSIS_READABLE = ("v_messages", "v_reactions", "v_members", "v_channels")
 
 
 async def ensure_analysis_role(

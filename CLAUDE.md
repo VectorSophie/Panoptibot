@@ -38,7 +38,8 @@ dev/check.sh                       # tests, compile, entry points, build, doc li
 - New slash command: `panoptibot/commands/x.py` with `register(tree, services)`, registered in `bot/main.py`,
   gated with `enforce_command_access` (admin) or `enforce_user_command_access` (member).
 - The bot needs the Message Content and Server Members privileged intents.
-- Anything downstream (analysis, training, indexing) reads ONLY `v_messages`, `v_reactions`, `v_members`. Never
+- Anything downstream (analysis, training, indexing) reads ONLY `v_messages`, `v_reactions`, `v_members`,
+  `v_channels` (names of in-scope channels, migration 007). Never
   read raw tables for content.
 - Derived analysis data never holds message text, and every table with message ids or generated text must be
   handled by `analysis.forget` (`tests/test_analysis_privacy.py` enforces the column classification).
