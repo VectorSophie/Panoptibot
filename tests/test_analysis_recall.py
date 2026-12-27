@@ -19,6 +19,20 @@ class UnavailableTest(unittest.TestCase):
             R.search("http://127.0.0.1:9", "k", [0.0], None, None, None)
 
 
+class HintsTest(unittest.TestCase):
+    def test_names_and_dates(self) -> None:
+        from datetime import UTC, datetime
+        now = datetime(2026, 12, 27, tzinfo=UTC)
+        h = R.hints("that thing ann and bennett said in early December", ["ann", "bennett", "cyd"], now)
+        self.assertEqual((h.people, h.after.date().isoformat(), h.before.date().isoformat()),
+                         (["ann", "bennett"], "2026-12-01", "2026-12-14"))
+        self.assertFalse(R.hints("the soup argument", ["ann", "bennett"], now))
+        self.assertEqual(R.hints("benn, a couple of weeks ago", ["ann", "bennett"], now).people, ["bennett"])
+        self.assertEqual(R.hints("in march", ["ann"], now).after.year, 2026)          # a past March, not next year
+        self.assertIsNone(R.hints("something ann may have said", ["ann"], now).after)  # the verb
+        self.assertEqual(R.hints("back in may", ["ann"], now).after.month, 5)
+
+
 @requires_db
 class RecallDbTest(PipelineFixture):
     async def asyncSetUp(self) -> None:
@@ -44,6 +58,19 @@ class RecallDbTest(PipelineFixture):
         self.assertEqual(embed.title, "untitled")
         self.assertIn("https://discord.com/channels/1/", embed.description)
         self.assertIn("> **ann**: a: one", embed.description)
+
+    async def test_hints_narrow_to_the_named_people_or_fall_back(self) -> None:
+        hint = R.Hints(people=["ann"], after=None, before=None)
+        with mock.patch.object(R, "search", return_value=[(2, 0.9), (5, 0.8), (1, 0.7)]):
+            cards = await R.recall(self.admin, [0.0], "q", "k", "conversation", None, None, None, hint)
+        self.assertEqual([c.size for c in cards], [3])                          # only the conversation ann is in
+        self.assertTrue(hint.applied)
+        from datetime import UTC, datetime
+        hint = R.Hints(people=["ann"], after=datetime(2099, 1, 1, tzinfo=UTC), before=None)
+        with mock.patch.object(R, "search", return_value=[(2, 0.9), (5, 0.8)]):
+            cards = await R.recall(self.admin, [0.0], "q", "k", "conversation", None, None, None, hint)
+        self.assertEqual(len(cards), 2)                                          # nothing matched: unnarrowed
+        self.assertFalse(hint.applied)
 
     async def test_deleted_messages_never_appear(self) -> None:
         await self.admin.execute("UPDATE messages SET deleted_at = now(), content = NULL, raw = NULL,"

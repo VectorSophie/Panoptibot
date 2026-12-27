@@ -235,45 +235,11 @@ async def score() -> dict:
     return metrics(results)
 
 
-MONTHS = {m: k for k, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august",
-                                        "september", "october", "november", "december"), 1)}
-NUMBERS = {"a": 1, "one": 1, "a couple of": 2, "a couple": 2, "two": 2, "a few": 3, "few": 3, "three": 3, "four": 4}
-
-
 def rule_parse(query: str, members: list[str], today: datetime) -> dict:
-    """Deterministic constraints, cheap enough for the bot: member names (whole word, case-insensitive, or a unique
-    prefix of four or more letters) and dates (month names with early/mid/late, last week, N weeks/days ago,
-    yesterday). A candidate for production if it keeps most of the parsed-filter gain."""
-    q = query.lower()
-    words = set(re.findall(r"[\w']+", q))
-    people = [m for m in members if m.lower() in words or any(len(w) >= 4 and m.lower().startswith(w) and
-                                                               sum(x.lower().startswith(w) for x in members) == 1
-                                                               for w in words)]
-    after = before = None
-    for name, k in MONTHS.items():
-        if re.search(rf"\b{name[:3]}\w*\b", q) and (name in q or re.search(rf"\b{name[:3]}\b", q)):
-            year = today.year if k <= today.month else today.year - 1
-            start = datetime(year, k, 1, tzinfo=today.tzinfo)
-            end = datetime(year + (k == 12), k % 12 + 1, 1, tzinfo=today.tzinfo)
-            third = (end - start) / 3
-            if "early" in q:
-                end = start + third + timedelta(days=3)
-            elif re.search(r"\bmid", q):
-                start, end = start + third - timedelta(days=3), start + 2 * third + timedelta(days=3)
-            elif "late" in q or "end of" in q:
-                start = start + 2 * third - timedelta(days=3)
-            after, before = start, end
-    m = re.search(r"\b(a couple of|a couple|a few|few|a|one|two|three|four|\d+)\s+(week|day)s?\s+ago", q)
-    if m:
-        n = int(m.group(1)) if m.group(1).isdigit() else NUMBERS[m.group(1)]
-        unit = timedelta(weeks=1) if m.group(2) == "week" else timedelta(days=1)
-        after, before = today - (n + 1.5) * unit, today - max(n - 1.5, 0) * unit
-    elif "last week" in q:
-        after, before = today - timedelta(days=14), today - timedelta(days=3)
-    elif "yesterday" in q:
-        after, before = today - timedelta(days=2), today
-    return {"people": people, "after": after.date().isoformat() if after else None,
-            "before": before.date().isoformat() if before else None}
+    """The production parser (panoptibot.analysis.recall.hints), as the evaluation's constraint dict."""
+    h = R.hints(query, members, today)
+    return {"people": h.people, "after": h.after.date().isoformat() if h.after else None,
+            "before": h.before.date().isoformat() if h.before else None}
 
 
 async def retried(f, *args, attempts: int = 5):

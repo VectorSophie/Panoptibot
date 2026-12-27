@@ -1,12 +1,18 @@
 """Admin /recall (spec 2, section 8), bot side: embed the query on the GPU host's endpoint, search Qdrant, group the
 hits by conversation (or subtopic) through the current assignments, and build cards whose quotes are read live from
 v_messages, so nothing deleted or withheld since indexing appears. Ordered by similarity only; no lexical fallback.
+
+Names and dates in the query narrow the results (hints): member names and phrases like "early December" or "a
+couple of weeks ago" keep only conversations with those people in that window, unless that leaves nothing. In the
+known-item evaluation (experiments/recall_eval) this deterministic parser lifted who-and-when queries from 0.37 to
+0.54 recall@4, matching a local-LLM parser, at no cost to other queries.
 """
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import aiohttp
 import psycopg
@@ -162,12 +168,95 @@ async def card(conn: psycopg.AsyncConnection, g: dict) -> Card | None:
     return out
 
 
+MONTHS = {m: k for k, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august",
+                                        "september", "october", "november", "december"), 1)}
+NUMBERS = {"a": 1, "one": 1, "a couple of": 2, "a couple": 2, "two": 2, "a few": 3, "few": 3, "three": 3, "four": 4}
+
+
+def _parse(query: str, members: list[str], today: datetime) -> tuple[list[str], datetime | None, datetime | None]:
+    """Deterministic constraints, cheap enough for the bot: member names (whole word, case-insensitive, or a unique
+    prefix of four or more letters) and dates (month names with early/mid/late, last week, N weeks/days ago,
+    yesterday)."""
+    q = query.lower()
+    words = set(re.findall(r"[\w']+", q))
+    people = [m for m in members if m.lower() in words or any(len(w) >= 4 and m.lower().startswith(w) and
+                                                               sum(x.lower().startswith(w) for x in members) == 1
+                                                               for w in words)]
+    after = before = None
+    for name, k in MONTHS.items():
+        if name == "may" and not re.search(r"\b(?:in|early|mid|late|of|since|until)\s+may\b|\bmay\s+\d", q):
+            continue                       # usually the verb
+        if re.search(rf"\b{name[:3]}\w*\b", q) and (name in q or re.search(rf"\b{name[:3]}\b", q)):
+            year = today.year if k <= today.month else today.year - 1
+            start = datetime(year, k, 1, tzinfo=today.tzinfo)
+            end = datetime(year + (k == 12), k % 12 + 1, 1, tzinfo=today.tzinfo)
+            third = (end - start) / 3
+            if "early" in q:
+                end = start + third + timedelta(days=3)
+            elif re.search(r"\bmid", q):
+                start, end = start + third - timedelta(days=3), start + 2 * third + timedelta(days=3)
+            elif "late" in q or "end of" in q:
+                start = start + 2 * third - timedelta(days=3)
+            after, before = start, end
+    m = re.search(r"\b(a couple of|a couple|a few|few|a|one|two|three|four|\d+)\s+(week|day)s?\s+ago", q)
+    if m:
+        n = int(m.group(1)) if m.group(1).isdigit() else NUMBERS[m.group(1)]
+        unit = timedelta(weeks=1) if m.group(2) == "week" else timedelta(days=1)
+        after, before = today - (n + 1.5) * unit, today - max(n - 1.5, 0) * unit
+    elif "last week" in q:
+        after, before = today - timedelta(days=14), today - timedelta(days=3)
+    elif "yesterday" in q:
+        after, before = today - timedelta(days=2), today
+    return people, after, before
+
+
+@dataclass
+class Hints:
+    people: list[str]
+    after: datetime | None
+    before: datetime | None
+    applied: bool = False          # set by recall(): False when narrowing would have left nothing
+
+    def __bool__(self) -> bool:
+        return bool(self.people or self.after or self.before)
+
+    def describe(self) -> str:
+        parts = [", ".join(self.people)] if self.people else []
+        if self.after or self.before:
+            parts.append(" to ".join(d.strftime("%d %b") for d in (self.after, self.before) if d))
+        return "; ".join(parts)
+
+
+def hints(query: str, members: list[str], now: datetime) -> Hints:
+    return Hints(*_parse(query, members, now))
+
+
+async def narrow(conn: psycopg.AsyncConnection, groups: list[dict], h: Hints) -> list[dict]:
+    """Groups whose conversation has every named person and overlaps the window."""
+    convs = list({g["conversation"] for g in groups})
+    rows = await (await conn.execute(
+        "SELECT a.conversation_id, array_agg(DISTINCT lower(u.display_name)), min(m.created_at), max(m.created_at)"
+        " FROM analysis.assignments a JOIN v_messages m ON m.id = a.message_id JOIN v_members u ON u.id = m.author_id"
+        " WHERE a.conversation_id = ANY(%s) GROUP BY 1", (convs,))).fetchall()
+    info = {c: (set(names), lo, hi) for c, names, lo, hi in rows}
+    want = {p.lower() for p in h.people}
+    return [g for g in groups if g["conversation"] in info and want <= info[g["conversation"]][0]
+            and (h.after is None or info[g["conversation"]][2] >= h.after)
+            and (h.before is None or info[g["conversation"]][1] < h.before + timedelta(days=1))]
+
+
 async def recall(conn: psycopg.AsyncConnection, vector: list[float], qurl: str, qkey: str, granularity: str,
-                 channel: int | None, since: datetime | None, until: datetime | None) -> list[Card]:
+                 channel: int | None, since: datetime | None, until: datetime | None,
+                 hint: Hints | None = None) -> list[Card]:
     containers = await containers_of(conn, channel) if channel else None
     hits = await asyncio.to_thread(search, qurl, qkey, vector, containers, since, until)
+    groups = await group(conn, hits, granularity)
+    if hint:
+        narrowed = await narrow(conn, groups, hint)
+        hint.applied = bool(narrowed)
+        groups = narrowed or groups
     cards = []
-    for g in await group(conn, hits, granularity):
+    for g in groups:
         c = await card(conn, g)
         if c:
             cards.append(c)

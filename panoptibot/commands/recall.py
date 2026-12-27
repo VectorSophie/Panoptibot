@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import traceback
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import discord
 from discord import app_commands
@@ -71,9 +72,11 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
             start, end = _date(since), _date(until)
             vector = await R.embed_query(settings.embed_url, settings.embed_token, query)
             async with services.db.connection() as conn:
+                members = [n for (n,) in await (await conn.execute("SELECT display_name FROM v_members")).fetchall()]
+                hint = R.hints(query, members, datetime.now(ZoneInfo(settings.server_tz)))
                 cards = await R.recall(conn, vector, settings.qdrant_url, settings.qdrant_api_key,
                                        granularity.value if granularity else "conversation",
-                                       channel.id if channel else None, start, end)
+                                       channel.id if channel else None, start, end, hint or None)
                 analysed, total = await R.coverage(conn)
         except R.Unavailable as exc:
             await interaction.followup.send(f"Recall is not available: {exc}.", ephemeral=True)
@@ -84,6 +87,8 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
             await interaction.followup.send("Recall is not available: the analysis store failed.", ephemeral=True)
             return
         note = f"Covers {analysed} of {total} channels and threads so far."
+        if hint and hint.applied:
+            note += f" Narrowed by your wording to: {hint.describe()}."
         if not cards:
             await interaction.followup.send(f"Nothing found. {note}", ephemeral=True)
             return
