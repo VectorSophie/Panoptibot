@@ -14,6 +14,7 @@
   panoptibot-analysis observer build --week 2026-W52 Weekly Observer private draft (OBSERVER_DIR, SERVER_TZ)
   panoptibot-analysis observer drop|regenerate|edit|approve|refresh --week W [--item KEY] [--note TEXT]
                                                      review a draft; nothing is ever posted
+  panoptibot-analysis lore                           Lore Evolution private report (OBSERVER_DIR/lore.html), no model
 
 Nothing is assigned until `backfill` starts a container; `nightly` then keeps it current. Validate on a bounded
 window first (one --container, a small --phase-a-days, --phases a) before an unrestricted backfill.
@@ -401,6 +402,23 @@ async def observer(url: str, args) -> dict:
             "path": str(root / issue["week"] / "review.html")}
 
 
+async def lore(url: str) -> dict:
+    from pathlib import Path
+    from zoneinfo import ZoneInfo
+
+    from panoptibot.observer import facts as F
+    from panoptibot.observer import issue as OI
+    from panoptibot.observer import lore_report
+
+    root = Path(env("OBSERVER_DIR", "observer")).expanduser()
+    async with await connect(url) as conn:
+        h = await F.load(conn, ZoneInfo(env("SERVER_TZ", "UTC")))
+    page, counts = lore_report.build(h)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    OI._write(root / "lore.html", page)
+    return counts | {"path": str(root / "lore.html")}
+
+
 def _date(s: str) -> datetime:
     d = datetime.fromisoformat(s)
     return d if d.tzinfo else d.replace(tzinfo=UTC)
@@ -441,6 +459,7 @@ def main() -> None:
     o.add_argument("--heading")
     o.add_argument("--text-file", help="edit: a file with the section's new text")
     o.add_argument("--who", default="an admin")
+    sub.add_parser("lore")
     args = ap.parse_args()
     if args.command == "serve-embed":
         from panoptibot.analysis.embed import serve
@@ -463,6 +482,9 @@ def main() -> None:
         return
     if args.command == "derive":
         print(" ".join(f"{k}={v}" for k, v in sorted(asyncio.run(derive(url, args.run)).items())))
+        return
+    if args.command == "lore":
+        print(" ".join(f"{k}={v}" for k, v in asyncio.run(lore(url)).items()))
         return
     if args.command == "observer":
         print(" ".join(f"{k}={v}" for k, v in asyncio.run(observer(url, args)).items()))

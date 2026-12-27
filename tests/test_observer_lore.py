@@ -71,6 +71,43 @@ class RevivalTest(unittest.TestCase):
         self.assertEqual(got["zorbo"].past, 4)
 
 
+class LifeTest(unittest.TestCase):
+    def test_status_peak_revivals_and_asof(self) -> None:
+        weeks = {w: list(FILLER) for w in range(40)}
+        for w, n in ((2, 3), (3, 6), (4, 2), (20, 4)):
+            weeks[w] += [(1 + k % 3, "zorbo") for k in range(n)]
+        c = L.count(chat(weeks), week_of)
+        now = L.life(c, "zorbo")
+        self.assertEqual((now.first_period, now.peak_period, now.peak_uses, now.total, now.people),
+                         (2, 3, 6, 15, 3))
+        self.assertEqual((now.revivals, now.longest_silence, now.status), (1, 15, "dormant"))
+        then = L.life(c, "zorbo", asof=21)         # only what was observable in week 21
+        self.assertEqual((then.status, then.total, then.revivals), ("revived", 15, 1))
+        self.assertEqual(L.life(c, "zorbo", asof=1), None)
+        self.assertEqual(L.life(c, "zorbo", asof=39).status, "dormant")
+
+    def test_borrowing_names_exposure_not_proof(self) -> None:
+        t = lambda d: T0 + timedelta(days=d)
+        uses = {"zorbo": [(1, 1, 7, t(0)), (2, 2, 7, t(3)), (3, 1, 7, t(4)), (4, 3, 8, t(5)), (5, 2, 7, t(40))]}
+        self.assertEqual(L.borrowing(uses, "zorbo"), [(2, 1, 2, 1), (3, None, 4, None)])
+
+
+class ReportTest(unittest.TestCase):
+    def test_report_on_synthetic_history(self) -> None:
+        from zoneinfo import ZoneInfo
+        from panoptibot.observer import facts as F
+        from panoptibot.observer import lore_report
+        weeks = {w: list(FILLER) for w in range(10)}
+        for w in range(3, 10):
+            weeks[w] += [(1 + k % 3, "zorbo time") for k in range(4)]
+        msgs = [F.Msg(mid, a, 7, at, None, text, False) for mid, a, at, text in chat(weeks)]
+        h = F.History(ZoneInfo("UTC"), msgs, {1: "ann", 2: "ben", 3: "cyd"}, {7: ("general", None)}, {})
+        page, counts = lore_report.build(h)
+        self.assertIn("zorbo", page)
+        self.assertGreaterEqual(counts["terms_shown"], 1)
+        self.assertIn("exposure", page)
+
+
 class SurpriseTest(unittest.TestCase):
     def test_tail_probability(self) -> None:
         self.assertEqual(L.poisson_surprise(2, 3.0), 0.0)                     # fewer than expected: no surprise

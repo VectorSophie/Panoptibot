@@ -167,3 +167,71 @@ def adoption(c: Counts, term: str) -> list[tuple[int, datetime, int]]:
 def series(c: Counts, term: str) -> list[int]:
     by = c.by_term.get(term, {})
     return [by.get(k, 0) for k in range(len(c.periods))]
+
+
+ACTIVE_WEEKS, DORMANT_WEEKS, REVIVAL_GAP = 4, 26, 8
+EXPOSURE = 14      # days: a use this recent, in the same channel, counts as a plausible source for an adoption
+
+
+@dataclass(frozen=True)
+class Life:
+    """A term's history as of period `asof` (inclusive): only what was observable by then."""
+    term: str
+    total: int
+    people: int
+    first_period: int
+    peak_period: int
+    peak_uses: int
+    last_period: int
+    active_weeks: int
+    longest_silence: int          # periods
+    revivals: int                 # returns after REVIVAL_GAP or more silent periods
+    status: str                   # active, revived, dormant, extinct
+    specificity: float
+
+
+def life(c: Counts, term: str, asof: int | None = None) -> Life | None:
+    asof = len(c.periods) - 1 if asof is None else asof
+    by = {k: v for k, v in c.by_term.get(term, {}).items() if k <= asof}
+    if not by:
+        return None
+    weeks = sorted(by)
+    gaps = [b - a - 1 for a, b in zip(weeks, weeks[1:])]
+    revivals = sum(1 for g in gaps if g >= REVIVAL_GAP)
+    since = asof - weeks[-1]
+    if since < ACTIVE_WEEKS:
+        status = "revived" if gaps and gaps[-1] >= REVIVAL_GAP and weeks[-1] >= asof - ACTIVE_WEEKS + 1 else "active"
+    else:
+        status = "dormant" if since < DORMANT_WEEKS else "extinct"
+    people = {a for k, s in c.people[term].items() if k <= asof for a in s}
+    total = sum(by.values())
+    tokens = sum(c.tokens[: asof + 1])
+    peak = max(weeks, key=lambda k: (by[k], -k))
+    return Life(term, total, len(people), weeks[0], peak, by[peak], weeks[-1], len(weeks), max(gaps, default=0),
+                revivals, status, math.log10((total / tokens) / rarity(term)))
+
+
+def borrowing(rows_by_term: dict[str, list[tuple[int, int, int, datetime]]], term: str
+              ) -> list[tuple[int, int | None, int, int | None]]:
+    """For each person after the first: (adopter, likely source or None, adopting message, source message).
+    rows_by_term[term] holds (message id, author, channel, at) of every use in time order. The likely source is
+    whoever used the term most recently before the adopter's first use, in the same channel, within EXPOSURE days:
+    exposure, not proof (people also read other channels, or bring a word from elsewhere)."""
+    seen: set[int] = set()
+    out = []
+    uses = rows_by_term.get(term, [])
+    for k, (mid, author, channel, at) in enumerate(uses):
+        if author in seen:
+            continue
+        if seen:
+            source = next(((a, m) for m, a, ch, t in reversed(uses[:k])
+                           if a != author and ch == channel and (at - t).days < EXPOSURE), (None, None))
+            out.append((author, source[0], mid, source[1]))
+        seen.add(author)
+    return out
+
+
+def score(l: Life) -> float:
+    """Cultural weight for ranking lore: used widely, over time, and distinctly ours."""
+    span = l.last_period - l.first_period + 1
+    return math.log1p(l.total) * min(l.people, 12) * math.log1p(span) * max(l.specificity, 0)
