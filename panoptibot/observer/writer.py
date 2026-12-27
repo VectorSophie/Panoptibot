@@ -156,8 +156,10 @@ async def write(model, week: str, items: list[dict], earlier: list[str], member_
     prompt = ISSUE_PROMPT.format(voice=VOICE, week=week, earlier=json.dumps(earlier[:4]),
                                  items=json.dumps(items, ensure_ascii=False, indent=1))
     out = await model.json(prompt, ISSUE_SCHEMA, think=True, max_tokens=12000, temperature=0.7)
+    if not isinstance(out, dict):    # e.g. thinking ran out of tokens: once more without it, then section by section
+        out = await model.json(prompt, ISSUE_SCHEMA, think=False, max_tokens=6000, temperature=0.7)
     if not isinstance(out, dict):
-        return {"headline": "", "sections": [], "closing": "", "failed": True}
+        out = {"headline": "", "sections": [], "closing": "", "fallback": True}
     by_key = {i["key"]: i for i in items}
     sections = []
     for s in out.get("sections", []):
@@ -173,7 +175,8 @@ async def write(model, week: str, items: list[dict], earlier: list[str], member_
     closing = out.get("closing", "")
     if closing and [p for p in verify(closing, {"values": {}, "lines": []}, member_names) if "words" not in p]:
         closing = ""                 # the closing has no item: no numbers, quotes or names allowed
-    return {"headline": out.get("headline", "")[:120], "sections": sections, "closing": closing}
+    return {"headline": out.get("headline", "")[:120], "sections": sections, "closing": closing,
+            "whole_issue_failed": bool(out.get("fallback"))}
 
 
 async def _checked(model, item, heading, body, member_names, problems=None) -> dict:

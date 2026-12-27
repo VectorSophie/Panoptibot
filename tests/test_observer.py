@@ -68,6 +68,19 @@ class SelectTest(unittest.TestCase):
         self.assertTrue(summary["quiet"])                                # two items: a short issue, not padding
 
 
+class WriterFallbackTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_failed_issue_call_falls_back_to_sections(self) -> None:
+        class Broken(FakeModel):
+            async def json(self, prompt, schema, **kw):
+                return None if "sections" in schema["properties"] else await super().json(prompt, schema, **kw)
+        items = [{"key": "ledger", "kind": "ledger", "values": {}, "lines": []},
+                 {"key": "x", "kind": "lore", "values": {"term": "zorbo"}, "lines": []}]
+        out = await W.write(Broken(), "2026-W10", items, [], NAMES)
+        self.assertTrue(out["whole_issue_failed"])
+        self.assertEqual([s["item"] for s in out["sections"]], ["ledger", "x"])
+        self.assertTrue(all(s["ok"] for s in out["sections"]))
+
+
 class FakeModel:
     """Deterministic stand-in for the local model: publishes everything except text containing 'grave', rates
     every exchange 2, and writes sections that pass the verifier."""
