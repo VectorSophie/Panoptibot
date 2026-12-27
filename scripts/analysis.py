@@ -70,6 +70,18 @@ def model_loaded(model: str) -> bool:
         return False
 
 
+async def connect(url: str, attempts: int = 5) -> psycopg.AsyncConnection:
+    """An autocommit connection, retried with backoff: the GPU host reaches the database over the tailnet, and one
+    dropped connect used to fail the whole night (run 11)."""
+    for attempt in range(attempts):
+        try:
+            return await psycopg.AsyncConnection.connect(url, autocommit=True, connect_timeout=20)
+        except psycopg.OperationalError:
+            if attempt == attempts - 1:
+                raise
+            await asyncio.sleep(5 * 2 ** attempt)
+
+
 async def _streams(url: str, llm: LLM, run_id: int, tally: P.Tally, containers: list[int], phase: str,
                    deadline: float) -> list[int]:
     """Stream containers concurrently, one connection each; returns those not finished by the deadline."""
@@ -79,9 +91,14 @@ async def _streams(url: str, llm: LLM, run_id: int, tally: P.Tally, containers: 
         async with sem:
             if time.monotonic() > deadline:
                 return container
-            async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
-                done = await P.stream(conn, llm, run_id, container, tally, phase=phase, deadline=deadline)
-                return None if done else container
+            try:
+                async with await connect(url) as conn:
+                    done = await P.stream(conn, llm, run_id, container, tally, phase=phase, deadline=deadline)
+                    return None if done else container
+            except psycopg.OperationalError as exc:  # its cursor is committed per message: the next run resumes it
+                tally.counts["containers_failed"] += 1
+                print(f"container stream failed, left for the next run: {type(exc).__name__}", file=sys.stderr)
+                return container
 
     return [c for c in await asyncio.gather(*map(one, containers)) if c is not None]
 
@@ -169,7 +186,7 @@ async def derive(url: str, run_id: int) -> dict:
         torch.cuda.empty_cache()
         embedder = Embedder(*FALLBACK)
     started = time.monotonic()
-    async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+    async with await connect(url) as conn:
         touched = await D.touched_conversations(conn)
         counts = {"conversations_stale": len(touched)}
         counts |= await D.sync_vectors(conn, embedder.encode, embedder.dim, env("QDRANT_URL", "http://127.0.0.1:6333"),
@@ -188,29 +205,34 @@ async def derive(url: str, run_id: int) -> dict:
 DERIVE_PATIENCE = 120  # seconds the derive job may wait in gpuq before this run frees the GPU its LLM holds
 
 
-def derive_job(url: str, run_id: int, free_gpu=None) -> None:
+def derive_job(url: str, run_id: int, free_gpu=None, deadline: float | None = None) -> bool:
     """Run `derive` for this run: through GPU_RUN (gpuq) and wait for it, or in-process when unset. If the job is
     still waiting for a GPU after DERIVE_PATIENCE and `free_gpu` is given (the run loaded the LLM, which holds a GPU
     it does not need during derive), call it once: otherwise derive waits for the model's idle unload while the run
-    waits for derive."""
+    waits for derive. If it has not started by `deadline` (other jobs hold the GPUs), it is withdrawn and False is
+    returned: the next run catches up, since derive embeds whatever lacks a vector and stale conversations stay
+    stale. Run 7 waited three hours past its budget here."""
     runner = shlex.split(env("GPU_RUN"))
     if not runner:
         asyncio.run(derive(url, run_id))
-        return
+        return True
     env_file = os.path.abspath(env("ANALYSIS_ENV_FILE", ".env.analysis"))
     command = f"cd {shlex.quote(os.getcwd())} && ANALYSIS_ENV_FILE={shlex.quote(env_file)} exec " \
               f"{shlex.quote(sys.executable)} -m scripts.analysis derive --run {run_id}"
     job = subprocess.run([*runner, "sh", "-c", command], capture_output=True, text=True, check=True).stdout.strip()
-    if free_gpu is not None:
-        waited = time.monotonic() + DERIVE_PATIENCE
-        while subprocess.run([runner[0], "-s", job], capture_output=True, text=True).stdout.strip() in (
-                "queued", "allocating"):
-            if time.monotonic() > waited:
-                free_gpu()
-                break
-            time.sleep(10)
+    patience = time.monotonic() + DERIVE_PATIENCE
+    while subprocess.run([runner[0], "-s", job], capture_output=True, text=True).stdout.strip() in (
+            "queued", "allocating"):
+        if free_gpu is not None and time.monotonic() > patience:
+            free_gpu()
+            free_gpu = None
+        if deadline is not None and time.monotonic() > deadline and \
+                subprocess.run([runner[0], "-r", job], capture_output=True).returncode == 0:
+            return False
+        time.sleep(10)
     if subprocess.run([runner[0], "-w", job]).returncode != 0:
         raise RuntimeError(f"derive job {job} failed")
+    return True
 
 
 WORK_SHARE = 0.75  # of the budget for assignment; the rest is kept for derive, titles and relations
@@ -222,7 +244,7 @@ async def run(url: str, kind: str, work, args, model: str | None = None, follow:
     started = time.monotonic()
     deadline = started + args.budget * 3600
     loaded_before = model_loaded(model)
-    async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+    async with await connect(url) as conn:
         config = (A.config(model) if kind == "audit" else P.run_config(model) | R.config()) | {"budget_hours": args.budget, "llm_concurrency": int(env("LLM_CONCURRENCY", "4")), "work_share": WORK_SHARE}
         run_id = await begin_run(conn, kind, config=config)
         tally = P.Tally()
@@ -237,8 +259,10 @@ async def run(url: str, kind: str, work, args, model: str | None = None, follow:
                 extra = await work(url, conn, llm, run_id, tally, started + args.budget * 3600 * WORK_SHARE, args)
                 if follow and (tally.counts["assigned"] or await D.touched_conversations(conn)):
                     free = None if loaded_before or not llm.usage.calls else (lambda: unload(model))
-                    await asyncio.to_thread(derive_job, url, run_id, free)
-                    extra |= await D.write_titles(conn, llm, run_id, await D.touched_conversations(conn), deadline)
+                    if await asyncio.to_thread(derive_job, url, run_id, free, deadline):
+                        extra |= await D.write_titles(conn, llm, run_id, await D.touched_conversations(conn), deadline)
+                    else:  # titles need this run's subtopics; both wait for the next run
+                        extra["derive_deferred"] = 1
                 if follow:
                     extra |= await R.judge_relations(conn, llm, run_id, deadline)
             if env("QDRANT_URL"):
