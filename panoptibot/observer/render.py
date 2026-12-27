@@ -85,8 +85,13 @@ def charts(h, wk, counts, focal: int, terms: list[str]) -> dict[str, bytes]:
             ax.set_yticks([])
             ax.grid(False)
             ax.spines["left"].set_visible(False)
-        first = counts.periods[0]
-        axes[-1, 0].set_xlabel(f"weeks since {first:%b %Y} (this week highlighted)")
+            ax.text(1.01, 0.5, f"peak {max(s)}/week", transform=ax.transAxes, fontsize=8, color="#666666", va="center")
+        months = [(k, p) for k, p in enumerate(counts.periods[: focal + 1])
+                  if k == 0 or p.month != counts.periods[k - 1].month]
+        step = max(1, len(months) // 8)
+        axes[-1, 0].set_xticks([k for k, _ in months[::step]], [f"{p:%b\n%Y}" if p.month == 1 or k == 0 else f"{p:%b}"
+                                                               for k, p in months[::step]])
+        axes[-1, 0].set_xlabel("uses per week (this week highlighted; each row on its own scale)")
         axes[0, 0].set_title("Words of the week, over the server's whole history")
         out["terms.png"] = _png(fig)
         plt.close(fig)
