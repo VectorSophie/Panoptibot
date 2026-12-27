@@ -221,15 +221,59 @@ async def score() -> dict:
                     return keep or ranking
                 filtered = constrained(hybrid)
                 dense_filtered = constrained(dense)
+                parsed = rule_parse(query, sorted(names.values()), datetime.fromisoformat(today).replace(tzinfo=tz))
+                dense_rules = constrained(dense)
                 ranks = {name: (r.index(it["conversation"]) + 1 if it["conversation"] in r else None)
                          for name, r in (("dense", dense), ("dense_top3", dense3), ("bm25", lex), ("hybrid", hybrid),
-                                         ("hybrid_filtered", filtered), ("dense_filtered", dense_filtered))}
+                                         ("hybrid_filtered", filtered), ("dense_filtered", dense_filtered),
+                                         ("dense_rules", dense_rules))}
                 results.append({"conversation": it["conversation"], "bucket": it["bucket"], "kind": kind,
                                 "leak": kind == "gist" and it["gist_leaks"], "ranks": ranks})
         save("parsed.json", cache)
         save("results.json", {"made": datetime.now(UTC).isoformat(), "results": results,
                               "usage": llm.usage.as_dict()})
     return metrics(results)
+
+
+MONTHS = {m: k for k, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august",
+                                        "september", "october", "november", "december"), 1)}
+NUMBERS = {"a": 1, "one": 1, "a couple of": 2, "a couple": 2, "two": 2, "a few": 3, "few": 3, "three": 3, "four": 4}
+
+
+def rule_parse(query: str, members: list[str], today: datetime) -> dict:
+    """Deterministic constraints, cheap enough for the bot: member names (whole word, case-insensitive, or a unique
+    prefix of four or more letters) and dates (month names with early/mid/late, last week, N weeks/days ago,
+    yesterday). A candidate for production if it keeps most of the parsed-filter gain."""
+    q = query.lower()
+    words = set(re.findall(r"[\w']+", q))
+    people = [m for m in members if m.lower() in words or any(len(w) >= 4 and m.lower().startswith(w) and
+                                                               sum(x.lower().startswith(w) for x in members) == 1
+                                                               for w in words)]
+    after = before = None
+    for name, k in MONTHS.items():
+        if re.search(rf"\b{name[:3]}\w*\b", q) and (name in q or re.search(rf"\b{name[:3]}\b", q)):
+            year = today.year if k <= today.month else today.year - 1
+            start = datetime(year, k, 1, tzinfo=today.tzinfo)
+            end = datetime(year + (k == 12), k % 12 + 1, 1, tzinfo=today.tzinfo)
+            third = (end - start) / 3
+            if "early" in q:
+                end = start + third + timedelta(days=3)
+            elif re.search(r"\bmid", q):
+                start, end = start + third - timedelta(days=3), start + 2 * third + timedelta(days=3)
+            elif "late" in q or "end of" in q:
+                start = start + 2 * third - timedelta(days=3)
+            after, before = start, end
+    m = re.search(r"\b(a couple of|a couple|a few|few|a|one|two|three|four|\d+)\s+(week|day)s?\s+ago", q)
+    if m:
+        n = int(m.group(1)) if m.group(1).isdigit() else NUMBERS[m.group(1)]
+        unit = timedelta(weeks=1) if m.group(2) == "week" else timedelta(days=1)
+        after, before = today - (n + 1.5) * unit, today - max(n - 1.5, 0) * unit
+    elif "last week" in q:
+        after, before = today - timedelta(days=14), today - timedelta(days=3)
+    elif "yesterday" in q:
+        after, before = today - timedelta(days=2), today
+    return {"people": people, "after": after.date().isoformat() if after else None,
+            "before": before.date().isoformat() if before else None}
 
 
 async def retried(f, *args, attempts: int = 5):
@@ -275,6 +319,11 @@ def check() -> None:
     m = metrics([{"kind": "gist", "leak": False, "ranks": {"dense": 1}}, {"kind": "gist", "leak": False,
                  "ranks": {"dense": None}}, {"kind": "gist", "leak": True, "ranks": {"dense": 1}}])
     assert m["gist.dense"] == {"n": 2, "r@1": 0.5, "r@4": 0.5, "mrr": 0.5}
+    today = datetime(2026, 12, 27, tzinfo=UTC)
+    got = rule_parse("that thing ann and bennett said in early December", ["ann", "bennett", "cyd"], today)
+    assert got == {"people": ["ann", "bennett"], "after": "2026-12-01", "before": "2026-12-14"}, got
+    got = rule_parse("benn ranting a couple of weeks ago", ["ann", "bennett", "cyd"], today)
+    assert got == {"people": ["bennett"], "after": "2026-12-02", "before": "2026-12-23"}, got   # 2 weeks, plus or minus 1.5
     print("ok")
 
 
