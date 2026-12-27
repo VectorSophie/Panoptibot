@@ -29,6 +29,18 @@ cd <checkout> && ANALYSIS_ENV_FILE=.env.analysis RECALL_EVAL_DIR=<private dir> \
 Synthetic queries are a proxy. They compare systems on finding the right conversation, not on whether real questions
 are answered with enough context. That needs the admins' own questions.
 
-## Results
+## Results (2026-12-27)
 
-See the DEVLOG entry of 2026-12-27.
+Queries: 120 items and 360 queries, with no leaky gists. Qwen4-35B-A3B wrote them without thinking, at
+temperature 0.4, seed 20261227. Qwen3-Embedding-4B rev 5cf2132a served the embeddings on CPU. Production graph as of
+2026-12-27. Recall@4 by query kind (gist, fragment, who and when, all):
+
+- dense (production): 0.658, 0.975, 0.367, 0.667. MRR overall 0.597.
+- dense with the top three hits summed: 0.633, 0.592, 0.375, 0.533. Large conversations crowd out the rest.
+- BM25: 0.375, 0.992, 0.167, 0.511.
+- hybrid: 0.592, 0.983, 0.358, 0.644.
+- hybrid with LLM-parsed filters: 0.592, 0.983, 0.492, 0.689.
+- dense with LLM-parsed filters: 0.658, 0.975, 0.525, 0.719. MRR 0.643.
+- dense with rule-parsed filters (`recall.hints`, now in production code): 0.658, 0.958, 0.542, 0.719. MRR 0.640.
+
+One scoring run was lost to a dropped tailnet connection, and the calls are now retried.

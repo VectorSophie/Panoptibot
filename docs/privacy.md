@@ -47,5 +47,13 @@ stored. Admin corrections and audit proposals hold message ids only. `/recall` s
 host to be embedded there (it is never logged or stored), and its results quote messages live from the filtered
 views, so anything deleted or withheld since indexing never appears.
 
+**What may be published** (in development, nothing is published yet). Panoptibot separates what it stores, what it
+may analyse, what admins may review privately, and what may be published. The Weekly Observer is drafted privately
+on the analysis machine. Before anything can be quoted, a local model screens it, conservatively. Exchanges about
+health, grief, family, romance, conflicts between members, personal disclosures or anything humiliating are left
+out, not softened. Only admins see drafts. Nothing is posted without an admin's approval, and posting itself is not
+switched on. When a message is deleted or withheld, any draft section resting on it is withdrawn and its text
+removed. Statistics never report a person's activity dropping.
+
 **One enforcement point.** Analysis, search indexing and training read only filtered database views that apply
 all of the above. The read-only account used for training can read nothing else.

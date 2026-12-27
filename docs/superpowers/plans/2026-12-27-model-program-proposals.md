@@ -1,0 +1,113 @@
+# Model development program: proposals (2026-12-27)
+
+Status: proposals for the admins. Nothing here is approved or running. This document continues spec 1 section 11
+(the model program) and the analysis roadmap, informed by what the analytical products now need.
+
+## 1. Six problems, kept apart
+
+They are related, but their objectives and supervision differ, so one score must not stand in for another.
+
+| problem | what it decides | in use now | supervision that exists |
+|---|---|---|---|
+| conversation assignment | which conversation a message belongs to | Qwen4 DLA+SC (prompted) | IRC gold; Discord blind labels prepared, not labelled |
+| semantic similarity | what a text is about, for search, subtopics and relations | Qwen3-Embedding-4B | none on Discord; known-item queries (synthetic) |
+| sensitivity | whether material may appear in a publication | Qwen4 screen (prompted) | none yet; admin review of screen decisions would create it |
+| editorial interestingness | what is worth a reader's time this week | heuristic plus the Qwen4 read | the Observer's review log (drop, regenerate, edit) |
+| historical significance | what mattered in hindsight | Chronicle evidence counts | self-supervised from the future (later references, adoption) |
+| personal relevance | what a given member would want to catch up on | none (Catch-up stays off) | implicit engagement (replies, reactions, return visits) |
+| cultural importance | which expressions are the community's own | lore statistics | none needed for counts; meaning change needs contexts |
+
+## 2. The decision that gates training
+
+Roadmap principle 7 says no training on Discord content without explicit authorisation. Every proposal below that
+learns from this server's messages needs it. That covers fine-tuning an embedder, a sensitivity classifier on admin
+labels, a significance model from later references, an interestingness model from review logs, and any distillation
+of Qwen4's decisions. Options:
+
+1. No training on Discord content. Models are trained only on authorised public data, and Discord content is used
+   for inference and evaluation. Classifiers would then lack in-domain supervision, which matters most for
+   sensitivity and humour.
+2. Training on derived labels only, with content used as model input during training on the GPU host. Weights stay
+   private, are never shared, and are deleted or retrained when a member opts out, mirroring the derived-data rules.
+   This is recommended, scoped per model.
+3. Unrestricted. Not recommended.
+
+A decision on option 2 should also cover:
+
+- what happens to trained weights when a message is deleted (retraining on a schedule rather than per deletion is
+  the practical answer);
+- whether weights may ever leave the GPU host.
+
+## 3. Proposals, in recommended order
+
+### 3.1 Sensitivity: measure before modelling (no training needed to start)
+
+The screen excluded 34 to 45 quotable candidates a week, about a third, mostly romance or sexual content and
+humiliation. Its false-negative rate, meaning harmful material let through, is unknown, and that matters most.
+
+- First, admins review screen decisions on the five private drafts. The review page shows every verdict. This gives
+  a labelled set of a few hundred decisions and the screen's precision and recall on them.
+- Then, if option 2 is chosen: a contextual multilabel classifier, comparing mmBERT-base and XLM-RoBERTa-large as
+  spec 1 named, with the excerpt as context and the categories as labels. Evaluation uses a chronological holdout,
+  the multilingual subset, and a required recall on the categories admins mark as never publishable.
+- Cost: under one GPU-hour per run. The value is a cheaper, calibrated and auditable screen whose threshold can be
+  tuned for recall.
+
+### 3.2 Retrieval: decide from the known-item evaluation
+
+`experiments/recall_eval` compares dense, top-3 aggregation, BM25, hybrid fusion and parsed filters. Next:
+
+- a small set of real admin questions with the conversations that answer them (an hour of the admins' time);
+- an embedding comparison, Qwen3-Embedding-4B against BGE-M3 (spec 1), on the same queries, inference only;
+- fine-tuning only if both show a gap that lexical and hybrid methods do not close.
+
+### 3.3 Historical significance: a forecasting model with strict temporal splits
+
+The labels come from the future: whether a conversation is later referenced, replied to across conversations, or
+seeds an adopted expression. Features come from the conversation as of its end: content embedding, participants,
+reactions, laughter and lore novelty. The task predicts whether evidence arrives within N weeks.
+
+- Leakage control: train on conversations ending before T, label with evidence up to T+N, and evaluate on
+  conversations ending in a later window with the same horizon. Never mix horizons.
+- It needs the graph over more history, which means the older-archive backfill, and option 2.
+- Baselines: Chronicle's evidence counts at the same horizon, and prominence alone. A model that cannot beat
+  prominence is not worth deploying.
+
+### 3.4 Editorial interestingness: collect, then learn
+
+The review log records drops, regenerations and edits with notes. Pairwise preferences (kept over dropped within an
+issue) are the natural supervision.
+
+- A learned ranker is justified only after enough reviewed issues, about thirty: half a year of weekly issues, or
+  retrospective issues reviewed in batches.
+- Until then the heuristic stays, labelled as one.
+
+### 3.5 Personal relevance (Catch-up): the contextual ranker, gate unchanged
+
+This is the original contextual Transformer ranker: semantic, temporal and statistical features, attention between
+candidates, several objectives (relevance to the member, significance, novelty) and several parameter scales.
+
+- Supervision is implicit engagement after an inactivity gap: what a returning member replied to or reacted to.
+  Exposure bias needs care, because members respond to what they saw.
+- Evaluation follows spec 1: chronological holdouts, multilingual subsets, hard negatives (same-time conversations
+  they ignored), ablations, three or more seeds, and CPU and GPU latency. Compare against the pretrained reranker
+  and fusion, with CatBoost as the legacy reference only.
+- Catch-up stays off until a model passes the gate. This is the largest item: several GPU-days over its
+  experiments.
+
+### 3.6 Shared representation
+
+To avoid duplicated work, use one encoder backbone and small task heads:
+
+- sensitivity (multilabel), significance (forecast), interestingness (pairwise) and relevance (listwise);
+- the backbone is an existing embedder kept frozen at first. Fine-tuning comes only with option 2 and a measured
+  gain;
+- distillation and quantisation only for heads that must run on the bot host.
+
+## 4. Deferred, with reasons
+
+- A learned conversation assigner or distilled Qwen4. Assignment works, the blind labels are the missing evidence,
+  and distillation is training on Discord content.
+- Meaning change of expressions (contextual embeddings of uses per period). This is inference only and could be
+  done any time. Lore Evolution needs adoption and lifecycle first, and both exist.
+- New large external datasets and large-scale training: not proposed.

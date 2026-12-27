@@ -106,3 +106,27 @@ Modules: `panoptibot/analysis/` (`store.py` runs and locking, `assign.py`, `llm.
 `relations.py`, `audit.py`, `corrections.py`, `recall.py`, `embed.py`, `vectors.py`), `panoptibot/commands/`
 (`corrections.py`, `recall.py`), `scripts/analysis.py`. GPU dependencies are the optional extra `analysis`.
 The spike code in `experiments/disentangle/` stays separate and is never imported by runtime code.
+
+## Analytical products (spec 3 first part and spec 2 products, private drafts, 2026-12-27)
+
+`panoptibot/observer/` runs on the GPU host and writes private files only (`OBSERVER_DIR`, 0700/0600). Nothing is
+posted to Discord.
+
+- `facts.py` loads the history once from the views (message metadata and text, reactions, names, mentions,
+  `v_channels`). It computes weekly facts deterministically, each with the values a writer may state, its evidence
+  ids and its method. Incidents are conversations of the graph, or level-1 subtopics of large ones.
+- `lore.py`: terms per week over the whole history. Rise is the Poisson surprise under the rate the server's past
+  predicts, with a wordfreq prior. Specificity separates the server's own expressions from everyone's words. Each
+  term has a lifecycle as of any week, adoption order and likely borrowing (exposure). `lore_report.py` is the
+  Lore Evolution report.
+- `editor.py`: candidates, the local model's sensitivity screen, its entertainment read, and provisional selection.
+  `writer.py`: the narrator and the verifier (numbers, quotations, names, style). `render.py`: charts, Discord
+  messages, the review page. `issue.py`: build, the private store, review actions, and the privacy re-check that
+  withdraws sections whose evidence left the views.
+- `chronicle.py`: prominence at the time against later significance as of a date, sleepers, expression births, and
+  snapshots that show how interpretations changed.
+- `atlas.py`: the monthly reply and mention network, and observed behaviour per member with sample sizes.
+
+Commands: `panoptibot-analysis observer build|drop|regenerate|edit|approve|refresh`, `lore`, `chronicle`, `atlas`.
+Design: [the Weekly Observer](superpowers/specs/2026-12-27-weekly-observer-design.md). Model program:
+[proposals](superpowers/plans/2026-12-27-model-program-proposals.md).

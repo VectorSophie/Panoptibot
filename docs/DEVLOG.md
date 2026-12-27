@@ -381,3 +381,103 @@ The admins put recent coverage and usable features ahead of the full archive.
   - sample1 side by side with the spike, with differing memberships highlighted;
   - the largest, fragmented and ambiguous conversations.
 - Window 1's 3-day container was reset so that the expansion restarts it at its 30-day seam.
+
+## 2026-12-27: state recovered, two reliability fixes, the Weekly Observer as private drafts, first product reports
+
+State, verified rather than remembered:
+
+- The bot, Postgres, Qdrant and the embedding tunnel have been up since the last deploy, with nightly backups.
+- The 30-day expansion finished on 2026-12-24. 99.3% of the last 30 days is assigned (27,652 of 27,837 messages),
+  and nightly runs take 20 to 35 minutes. That is 8.6% of the whole archive (35,637 of 414,074 messages). The older
+  archive is untouched.
+- `/recall` works end to end.
+- The weekly audit's first attempt failed (the model server answered 500). The second wrote 43 audits: 39 of the 40
+  conversations of 150 or more messages were judged over-merged, with 142 proposed splits and 2 merges, all pending.
+  - Those conversations are single dense sessions (median 3 hours, one session, about 6 people) holding 24.7% of
+    all messages.
+  - 83 of the 142 splits would each cut three or more explicit replies.
+  - This looks like topic drift within one sitting rather than merged sittings. Proposals stay proposals, and the
+    Observer presents large conversations by their level-1 subtopics.
+
+Reliability fixes, deployed:
+
+- Run 11 failed when one per-container database connect over the tailnet timed out. Connects now retry with
+  backoff, and a container that still fails is left for the next run.
+- Run 7 ran 2.3 hours past its 3-hour budget while its derive job waited in gpuq for a GPU held by other jobs. A
+  derive job that has not started by the deadline is withdrawn, and the next run catches up.
+
+Migration 007, deployed: `v_channels` (names of in-scope channels) for the analysis and ML roles.
+
+The Weekly Observer, private drafts ([design](superpowers/specs/2026-12-27-weekly-observer-design.md),
+`panoptibot/observer/`):
+
+- Deterministic facts, the local sensitivity screen, the entertainment read, provisional selection, a narrator held
+  to its evidence by a verifier, charts, Discord messages and a review page. Nothing is posted.
+- Five weeks built in order (2026-W48 to W52), so each saw the issues before it. For W48 to W51:
+  - 191 to 297 candidates a week, 90 to 147 of them quotable;
+  - the screen kept out 34 to 62 a week (32 to 42%), mostly romance or sexual content and humiliation;
+  - 9 items selected a week (8 in W50), with no item repeated across issues (44 distinct);
+  - 6 to 9 of 10 sections passed the verifier first time and 9 or 10 after one rewrite;
+  - 650 to 810 words, about 5.5 minutes and 130 to 210 local LLM calls per issue once the model is loaded.
+- The verifier caught real problems on the first attempt: numbers not among the item's values, and a member named
+  who was not part of the item.
+- The first W52 rebuild came back empty: the whole-issue call returned no valid JSON (thinking ran out of tokens).
+  The writer now retries without thinking, then writes section by section.
+- Not yet judged, and model judgements are not a substitute: humour, whether members would recognise their week,
+  and the screen's false negatives. These need the admins.
+
+Lore Evolution (`lore.py`, `panoptibot-analysis lore`): term statistics over the whole history, 62 weeks, about
+30 seconds with no model.
+
+- Spec 1 suggested weighted log-odds with an informative prior. Its z-score buried newly coined terms: an invented
+  word adopted by three people scored below "house", because a term with no past uses gets a variance dominated by
+  the prior. Rise is now the Poisson surprise under the rate the server's past predicts (wordfreq as the prior), and
+  specificity separates the server's own expressions from ordinary words. Log-odds stays where every term has
+  background uses (members' distinct words in the Atlas).
+- 1,085 expressions qualify as distinctly the server's: 592 active, 380 dormant, 49 revived, 64 extinct. The count
+  probably includes internet slang that wordfreq underrates. The admins' look at the top 80 will set the threshold.
+- Korean and Chinese terms get a neutral prior, because wordfreq would need mecab and jieba. This is a stated
+  ceiling.
+
+Chronicle (`chronicle.py`, `panoptibot-analysis chronicle`): prominence at the time against later significance as
+of a date.
+
+- 140 of 2,398 conversations already have later evidence. The Spearman correlation between prominence and
+  significance is 0.23, so they measure different things.
+- 4 sleepers under a relative bar.
+- A test caught week-granular counts leaking uses from after the as-of date into significance. Later uses are now
+  counted per message, strictly before the as-of date and outside the conversation itself.
+
+Culture Atlas (`atlas.py`, `panoptibot-analysis atlas`): the monthly reply and mention network, and observed
+behaviour per member with sample sizes (15 months, 32 members, 14 with small samples). Behaviour, never character.
+Topic clustering, where the earlier demonstrations over-merged, is not in this version.
+
+Recall, known-item evaluation (`experiments/recall_eval`): 120 conversations, 360 queries written by the local
+model (paraphrased gist with no copied 4-word phrase, fragment, who and when), recall@4:
+
+| system | gist | fragment | who and when | all |
+|---|---|---|---|---|
+| dense (production) | 0.658 | 0.975 | 0.367 | 0.667 |
+| dense, top-3 aggregation | 0.633 | 0.592 | 0.375 | 0.533 |
+| BM25 | 0.375 | 0.992 | 0.167 | 0.511 |
+| hybrid (rank fusion) | 0.592 | 0.983 | 0.358 | 0.644 |
+| hybrid, LLM-parsed filters | 0.592 | 0.983 | 0.492 | 0.689 |
+| dense, LLM-parsed filters | 0.658 | 0.975 | 0.525 | 0.719 |
+| dense, rule-parsed filters | 0.658 | 0.958 | 0.542 | 0.719 |
+
+- Fragments are at the ceiling and do not separate systems.
+- Lexical fusion hurts paraphrases, and top-3 aggregation lets large conversations crowd out the rest.
+- Parsed people and dates are the one clear gain, and a deterministic parser matches the local model's. It is now
+  in `/recall`, which tells the admin when results were narrowed, with a fallback when narrowing leaves nothing.
+  Committed, not yet deployed to the bot.
+- A third of paraphrased queries still miss. The next candidate is matching queries against conversation titles and
+  descriptions as well as messages.
+- All of this is synthetic queries. Real admin questions are still needed.
+
+The W52 rebuild, after the writer fallback, passes 10 of 10 sections.
+
+Model program: [proposals](superpowers/plans/2026-12-27-model-program-proposals.md). Training on Discord content
+still needs the admins' decision (roadmap principle 7).
+
+Mistake: while checking the first issue, a stats script printed a verifier problem message that contained a
+member's display name. Problem messages are now summarised by type only.

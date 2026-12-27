@@ -328,6 +328,24 @@ Rollback: `docker compose --profile recall stop embed-tunnel`, disable `panoptib
 `panoptibot-audit.timer`, and redeploy the previous bot release; migrations 005 and 006 can stay (their functions
 are idle without accepted corrections).
 
+## Weekly Observer and the analytical reports (private drafts, 2026-12-27)
+
+Migration 007 adds the `v_channels` view. Deploy it like 003: dump, build, `init-db` with `lock_timeout`, restart.
+On the GPU host, add `OBSERVER_DIR=<private directory>` and `SERVER_TZ=<the server's time zone>` to
+`.env.analysis` and run `uv sync --frozen --no-dev --extra analysis`, which adds matplotlib and wordfreq.
+
+```bash
+panoptibot-analysis observer build --week 2026-W52          # or several --week, oldest first; loads Qwen4 once
+panoptibot-analysis observer drop --week 2026-W52 --item KEY --note "why"
+panoptibot-analysis observer regenerate --week 2026-W52 --item KEY --note "what to change"
+panoptibot-analysis observer edit --week 2026-W52 --item KEY --text-file section.txt
+panoptibot-analysis observer approve --week 2026-W52 --who <admin>   # records approval; posts nothing
+panoptibot-analysis lore | chronicle | atlas                 # private reports, no model, about 30 s each
+```
+
+Open `OBSERVER_DIR/<week>/review.html` through an SSH tunnel or copy it to a private machine. It contains message
+text. No timer is installed, and building issues stays manual until the admins have reviewed drafts.
+
 ## Spec 1 is done when
 
 - The full history is backfilled for all in-scope channels (the `/health` line `backfill: X/Y channels done` reads Y/Y).
