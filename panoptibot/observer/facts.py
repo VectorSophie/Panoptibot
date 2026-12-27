@@ -38,6 +38,7 @@ class Msg:
     reply_to: int | None
     text: str
     media: bool
+    mentions: tuple = ()
 
 
 @dataclass
@@ -66,14 +67,15 @@ class History:
 async def load(conn: psycopg.AsyncConnection, tz: ZoneInfo) -> History:
     rows = await (await conn.execute(
         "SELECT id, author_id, channel_id, created_at, reply_to_id, COALESCE(content, ''),"
-        " (jsonb_array_length(attachment_meta) > 0 OR cardinality(sticker_ids) > 0) FROM v_messages ORDER BY id"
+        " (jsonb_array_length(attachment_meta) > 0 OR cardinality(sticker_ids) > 0), mention_ids FROM v_messages ORDER BY id"
     )).fetchall()
     names = dict(await (await conn.execute("SELECT id, display_name FROM v_members")).fetchall())
     channels = {i: (n, p) for i, n, p in await (await conn.execute("SELECT id, name, parent_id FROM v_channels")).fetchall()}
     reactions: dict[int, list] = defaultdict(list)
     for mid, user, emoji in await (await conn.execute("SELECT message_id, user_id, emoji FROM v_reactions")).fetchall():
         reactions[mid].append((user, emoji))
-    msgs = sorted((Msg(r[0], r[1], r[2], r[3], r[4], r[5], bool(r[6])) for r in rows), key=lambda m: (m.at, m.id))
+    msgs = sorted((Msg(r[0], r[1], r[2], r[3], r[4], r[5], bool(r[6]), tuple(r[7] or ())) for r in rows),
+                  key=lambda m: (m.at, m.id))
     return History(tz, msgs, names, channels, dict(reactions))
 
 

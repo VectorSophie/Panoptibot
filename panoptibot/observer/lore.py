@@ -109,6 +109,14 @@ class Term:
     specificity: float       # log10 of the server's rate over the general rate: lore when high, topic when low
 
 
+def log_odds(y_i: float, n_i: float, y_j: float, n_j: float, alpha_w: float, alpha0: float) -> float:
+    """Monroe et al. (2008), equation 22: z-score of the weighted log-odds ratio with an informative prior. Used
+    where every term has background uses (a member against everyone else), not for new coinages."""
+    d = (math.log((y_i + alpha_w) / (n_i + alpha0 - y_i - alpha_w))
+         - math.log((y_j + alpha_w) / (n_j + alpha0 - y_j - alpha_w)))
+    return d / math.sqrt(1 / (y_i + alpha_w) + 1 / (y_j + alpha_w))
+
+
 def poisson_surprise(k: int, lam: float, terms: int = 400) -> float:
     """-log10 P(X >= k) for X ~ Poisson(lam), summed in log space (k is small: uses of one term in one week)."""
     if k <= lam:

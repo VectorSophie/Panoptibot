@@ -126,6 +126,13 @@ class LoreHistoryTest(unittest.TestCase):
         self.assertTrue(any(k.startswith("lore_people:blorpy:") for k in got))
 
 
+class LogOddsTest(unittest.TestCase):
+    def test_symmetric_and_zero_for_equal_rates(self) -> None:
+        self.assertAlmostEqual(L.log_odds(10, 1000, 10, 1000, 1.0, 100.0), 0.0)
+        self.assertAlmostEqual(L.log_odds(20, 1000, 10, 1000, 1.0, 100.0),
+                               -L.log_odds(10, 1000, 20, 1000, 1.0, 100.0))
+
+
 class SurpriseTest(unittest.TestCase):
     def test_tail_probability(self) -> None:
         self.assertEqual(L.poisson_surprise(2, 3.0), 0.0)                     # fewer than expected: no surprise

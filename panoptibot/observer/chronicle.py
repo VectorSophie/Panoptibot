@@ -43,9 +43,18 @@ class Event:
     significance: float               # 0..inf, log-scaled evidence
     evidence: dict = field(default_factory=dict)
 
-    @property
-    def sleeper(self) -> bool:
-        return self.significance >= 1.0 and self.prominence <= 0.5
+    sleeper: bool = False
+
+
+def mark_sleepers(events: list[Event]) -> None:
+    """Quiet at the time (prominence at most 0.5) and in the top tenth of significance among conversations with any
+    later evidence. Relative, so the bar rises as the history and its evidence grow."""
+    sig = sorted(e.significance for e in events if e.kind == "conversation" and e.significance > 0)
+    if not sig:
+        return
+    bar = sig[int(0.9 * (len(sig) - 1))]
+    for e in events:
+        e.sleeper = e.kind == "conversation" and e.prominence <= 0.5 and e.significance >= bar > 0
 
 
 async def conversations(conn: psycopg.AsyncConnection, h: F.History, counts: L.Counts, asof: datetime) -> list[Event]:

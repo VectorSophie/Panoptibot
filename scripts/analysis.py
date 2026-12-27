@@ -17,6 +17,7 @@
                                                      review a draft; nothing is ever posted
   panoptibot-analysis lore                           Lore Evolution private report (OBSERVER_DIR/lore.html), no model
   panoptibot-analysis chronicle                      Chronicle private report and snapshot (OBSERVER_DIR), no model
+  panoptibot-analysis atlas                          Culture Atlas private report (OBSERVER_DIR/atlas.html), no model
 
 Nothing is assigned until `backfill` starts a container; `nightly` then keeps it current. Validate on a bounded
 window first (one --container, a small --phase-a-days, --phases a) before an unrestricted backfill.
@@ -405,6 +406,23 @@ async def observer(url: str, args) -> dict:
             "path": str(root / issue["week"] / "review.html")}
 
 
+async def atlas(url: str) -> dict:
+    from pathlib import Path
+    from zoneinfo import ZoneInfo
+
+    from panoptibot.observer import atlas as AT
+    from panoptibot.observer import facts as F
+    from panoptibot.observer import issue as OI
+
+    root = Path(env("OBSERVER_DIR", "observer")).expanduser()
+    async with await connect(url) as conn:
+        h = await F.load(conn, ZoneInfo(env("SERVER_TZ", "UTC")))
+    page, counts = AT.report(h)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    OI._write(root / "atlas.html", page)
+    return counts | {"path": str(root / "atlas.html")}
+
+
 async def lore(url: str) -> dict:
     from pathlib import Path
     from zoneinfo import ZoneInfo
@@ -442,6 +460,7 @@ async def chronicle(url: str) -> dict:
         week_start = lambda at: (at.astimezone(tz) - _td(days=at.astimezone(tz).weekday())).date()
         counts = L.count(((m.id, m.author, m.at, m.text) for m in h.msgs), week_start, names)
         events = await C.conversations(conn, h, counts, asof) + C.lore_births(h, counts)
+    C.mark_sleepers(events)
     snaps = root / "chronicle"
     snaps.mkdir(mode=0o700, parents=True, exist_ok=True)
     previous = sorted(snaps.glob("*.json"))
@@ -498,6 +517,7 @@ def main() -> None:
     o.add_argument("--who", default="an admin")
     sub.add_parser("lore")
     sub.add_parser("chronicle")
+    sub.add_parser("atlas")
     args = ap.parse_args()
     if args.command == "serve-embed":
         from panoptibot.analysis.embed import serve
@@ -520,6 +540,9 @@ def main() -> None:
         return
     if args.command == "derive":
         print(" ".join(f"{k}={v}" for k, v in sorted(asyncio.run(derive(url, args.run)).items())))
+        return
+    if args.command == "atlas":
+        print(" ".join(f"{k}={v}" for k, v in asyncio.run(atlas(url)).items()))
         return
     if args.command == "chronicle":
         print(" ".join(f"{k}={v}" for k, v in asyncio.run(chronicle(url)).items()))
