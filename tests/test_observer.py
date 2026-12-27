@@ -1,0 +1,163 @@
+"""Weekly Observer: the verifier keeps the narrator to its evidence, selection respects the screen and the floor,
+and a full build over a synthetic server writes private files and withdraws a section whose evidence is deleted.
+All messages and names are synthetic; the model is a deterministic stand-in."""
+import json
+import os
+import re
+import stat
+import tempfile
+import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import psycopg
+
+from dbtest import fresh_database, requires_db
+from panoptibot.observer import editor as ED
+from panoptibot.observer import issue as OI
+from panoptibot.observer import writer as W
+
+ITEM = {"key": "reacted:5", "kind": "reactions", "values": {"person": "ann", "reactors": 7, "channel": "general"},
+        "lines": ["ann: the soup is load-bearing"]}
+NAMES = ["ann", "ben", "cyd"]
+OK = ("The soup discourse reached its natural conclusion when ann declared it structural, a claim 7 separate people "
+      "endorsed with reactions in general and nobody has yet tried to verify. Engineers were not consulted at any "
+      "point, and the soup itself has declined to comment on its new responsibilities.")
+
+
+class VerifyTest(unittest.TestCase):
+    def test_a_grounded_section_passes(self) -> None:
+        self.assertEqual(W.verify(OK, ITEM, NAMES), [])
+        self.assertEqual(W.verify(OK.replace("declared it structural", "said \"the soup is load-bearing\""), ITEM,
+                                  NAMES), [])
+
+    def test_invented_numbers_quotes_and_people_fail(self) -> None:
+        self.assertTrue(any("number 9" in p for p in W.verify(OK.replace(" 7 ", " 9 "), ITEM, NAMES)))
+        self.assertTrue(any("quotation" in p for p in W.verify(OK + ' Then she said "soup is life".', ITEM, NAMES)))
+        self.assertTrue(any("ben is named" in p for p in W.verify(OK.replace("nobody", "ben"), ITEM, NAMES)))
+
+    def test_banned_style_fails(self) -> None:
+        self.assertTrue(any("banned" in p for p in W.verify(OK.replace(",", " \u2014", 1), ITEM, NAMES)))
+        self.assertTrue(any("banned" in p for p in W.verify(OK + " Let's dive in.", ITEM, NAMES)))
+        self.assertTrue(any("exclamation" in p for p in W.verify(OK + " Wow! Amazing!", ITEM, NAMES)))
+
+
+def cand(key, kind="incident", score=0.0, publishable=True, ent=2, people=(1,), **values):
+    c = ED.Candidate(key, kind, {"messages": 40, "people": 4, "reactions": 6, "laugh_rate": 0.2, **values}, "m",
+                     list(people), [1], [], [{"n": 1, "id": 1, "author": "ann", "at": "", "text": "x"}], score)
+    c.screen = {"publishable": publishable, "categories": [] if publishable else ["grief"], "unsafe_lines": [],
+                "reason": ""}
+    c.read = {"entertainment": ent, "hook": "", "best_lines": [1]} if kind == "incident" else None
+    return c
+
+
+class SelectTest(unittest.TestCase):
+    def test_screen_floor_novelty_and_quiet_weeks(self) -> None:
+        cs = [cand("conv:1"), cand("conv:2", publishable=False), cand("conv:3", ent=0),
+              cand("lore:x", "lore", 0.9, people=(2,)), cand("lore:y", "lore", 0.1, people=(3,)),
+              cand("volume", "volume", 0.0), cand("term:old", "lore_new", 0.8, people=(4,))]
+        summary = ED.select(cs, [{"selected": [{"key": "term:old"}]}])
+        chosen = {c.key for c in cs if c.selected}
+        self.assertEqual(chosen, {"conv:1", "lore:x", "volume"})
+        why = {c.key: c.why_not for c in cs}
+        self.assertTrue(why["conv:2"].startswith("sensitive: grief"))
+        self.assertIn("nothing to feature", why["conv:3"])
+        self.assertIn("below the floor", why["lore:y"])
+        self.assertIn("recent issue", why["term:old"])                 # 0.8 * 0.3 falls under the floor
+        self.assertTrue(summary["quiet"])                                # two items: a short issue, not padding
+
+
+class FakeModel:
+    """Deterministic stand-in for the local model: publishes everything except text containing 'grave', rates
+    every exchange 2, and writes sections that pass the verifier."""
+    model = "fake"
+
+    class usage:
+        calls = 0
+
+        @staticmethod
+        def as_dict():
+            return {"calls": FakeModel.usage.calls}
+
+    async def json(self, prompt, schema, **_):
+        FakeModel.usage.calls += 1
+        props = schema["properties"]
+        body = ("Synthetic section text for the test, written plainly and without any numbers so that the verifier "
+                "has nothing to object to, and long enough to pass the length check.")
+        if "publishable" in props:
+            return {"publishable": "grave" not in prompt, "categories": [] if "grave" not in prompt else ["grief"],
+                    "unsafe_lines": [], "reason": "synthetic"}
+        if "entertainment" in props:
+            return {"entertainment": 2, "hook": "synthetic hook", "best_lines": [1, 2]}
+        if "sections" in props:
+            keys = json.loads(prompt[prompt.index("Items:\n") + 7:])
+            return {"headline": "A synthetic week", "closing": "",
+                    "sections": [{"item": i["key"], "heading": "Heading", "body": body} for i in keys]}
+        return {"heading": "Heading", "body": body}
+
+
+TZ = ZoneInfo("UTC")
+WEEK = "2026-W10"               # Monday 2026-03-02
+
+
+@requires_db
+class BuildTest(unittest.IsolatedAsyncioTestCase):
+    async def test_build_writes_private_files_and_privacy_withdraws(self) -> None:
+        async with fresh_database() as url:
+            async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+                await conn.execute("""
+                    INSERT INTO channels (id, name, kind, in_scope) VALUES (1, 'general', 'TextChannel', true);
+                    INSERT INTO members (id, display_name, is_bot) VALUES (10, 'ann', false), (11, 'ben', false),
+                                                                          (12, 'cyd', false)""")
+                start = datetime(2026, 3, 2, tzinfo=UTC)
+                mid = 1
+                for w in range(-9, 1):                       # nine weeks of history and the focal week
+                    for k in range(30):
+                        text = "zorbly indeed" if w == 0 and k < 12 else f"ordinary chatter number {k}"
+                        await conn.execute(
+                            "INSERT INTO messages (id, channel_id, author_id, created_at, content, content_state,"
+                            " source, reply_to_id) VALUES (%s, 1, %s, %s, %s, 'stored', 'live', %s)",
+                            (mid, 10 + k % 3, start + timedelta(weeks=w, hours=k), text, mid - 1 if k % 4 == 1 else None))
+                        mid += 1
+                focal = list(range(mid - 30, mid))
+                (cid,), = await (await conn.execute(
+                    "INSERT INTO analysis.conversations (container_id, title, text_source_ids)"
+                    " VALUES (1, 'a synthetic saga', %s) RETURNING id", (focal[:3],))).fetchall()
+                for m in focal:
+                    await conn.execute("INSERT INTO analysis.assignments (message_id, conversation_id, decision)"
+                                       " VALUES (%s, %s, 'join')", (m, cid))
+                for m, who in ((focal[3], 11), (focal[3], 12), (focal[3], 10)):
+                    await conn.execute("INSERT INTO reactions (message_id, user_id, emoji, source) VALUES"
+                                       " (%s, %s, 'A', 'live')", (m, who))
+                with tempfile.TemporaryDirectory() as d:
+                    root = Path(d) / "observer"
+                    issue = await OI.build(conn, FakeModel(), WEEK, TZ, root)
+                    keys = [s["item"] for s in issue["text"]["sections"]]
+                    self.assertEqual(keys[0], "ledger")
+                    self.assertIn("conv:" + str(cid), keys)
+                    self.assertTrue(all(s["ok"] for s in issue["text"]["sections"]))
+                    self.assertIn("term:zorbly", {c["key"] for c in issue["candidates"]})
+                    self.assertEqual(stat.S_IMODE(os.stat(root / WEEK).st_mode), 0o700)
+                    for f in ("issue.json", "review.html", "discord.md", "days.png", "clock.png"):
+                        self.assertEqual(stat.S_IMODE(os.stat(root / WEEK / f).st_mode), 0o600, f)
+                    self.assertIn("A synthetic week", (root / WEEK / "discord.md").read_text())
+
+                    # a member deletes a message the incident rests on: the section is withdrawn everywhere
+                    await conn.execute("UPDATE messages SET deleted_at = now(), content = NULL, raw = NULL,"
+                                       " content_state = 'deleted' WHERE id = %s", (focal[3],))
+                    self.assertEqual(await OI.refresh_all(conn, root), 1)
+                    after = OI.load_issue(root, WEEK)
+                    sec = next(s for s in after["text"]["sections"] if s["item"] == f"conv:{cid}")
+                    self.assertTrue(sec["withdrawn"])
+                    self.assertEqual(sec["body"], "")
+                    stored = (root / WEEK / "issue.json").read_text()
+                    self.assertNotIn(f'"id": {focal[3]},', stored)
+                    self.assertNotIn("a synthetic saga", stored)
+                    with self.assertRaises(ValueError):
+                        await OI.approve(conn, root, WEEK, "test")   # still holds the withdrawn section
+                    self.assertFalse(re.search(r"approved by", (root / WEEK / "review.html").read_text()))
+
+
+if __name__ == "__main__":
+    unittest.main()

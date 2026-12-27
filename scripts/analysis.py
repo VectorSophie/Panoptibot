@@ -11,6 +11,9 @@
   panoptibot-analysis stats                          counts: decisions, flags, sizes, reply checks, titles, backlog
   panoptibot-analysis serve-embed                    /recall query embeddings on the CPU (EMBED_BIND, EMBED_PORT, EMBED_TOKEN)
   panoptibot-analysis derive --run ID                vectors, subtopics, relations (GPU; started by the runs above)
+  panoptibot-analysis observer build --week 2026-W52 Weekly Observer private draft (OBSERVER_DIR, SERVER_TZ)
+  panoptibot-analysis observer drop|regenerate|edit|approve|refresh --week W [--item KEY] [--note TEXT]
+                                                     review a draft; nothing is ever posted
 
 Nothing is assigned until `backfill` starts a container; `nightly` then keeps it current. Validate on a bounded
 window first (one --container, a small --phase-a-days, --phases a) before an unrestricted backfill.
@@ -20,7 +23,7 @@ while the LLM assigns; in-process when unset), then titles through the LLM.
 
 Env (ANALYSIS_ENV_FILE, default .env.analysis): ANALYSIS_DATABASE_URL, QDRANT_URL, QDRANT_API_KEY, LLM_ENDPOINT
 (llama-swap, .../v1), LLM_MODEL, LLM_CONCURRENCY, CONTAINER_CONCURRENCY, GPU_RUN, HF_HOME, AUDIT_MODEL,
-AUDIT_GPU_RUN. Prints counts and ids only.
+AUDIT_GPU_RUN, OBSERVER_DIR, SERVER_TZ. Prints counts and ids only.
 """
 from __future__ import annotations
 
@@ -357,6 +360,47 @@ async def check(url: str, qdrant_url: str, qdrant_key: str) -> list[tuple[str, b
     return results
 
 
+async def observer(url: str, args) -> dict:
+    """Weekly Observer drafts: build, or one review action. The LLM is loaded only when needed and unloaded after
+    if this command loaded it."""
+    from pathlib import Path
+    from zoneinfo import ZoneInfo
+
+    from panoptibot.observer import issue as OI
+
+    root = Path(env("OBSERVER_DIR", "observer")).expanduser()
+    tz = ZoneInfo(env("SERVER_TZ", "UTC"))
+    model_name = env("LLM_MODEL", "Qwen4-35B-A3B")
+    needs_llm = args.action in ("build", "regenerate")
+    loaded_before = model_loaded(model_name) if needs_llm else True
+    llm = LLM(env("LLM_ENDPOINT"), model_name, concurrency=int(env("LLM_CONCURRENCY", "4")))
+    try:
+        async with await connect(url) as conn, llm:
+            await OI.refresh_all(conn, root)          # privacy first, for every stored draft
+            names = sorted(n for (n,) in await (await conn.execute("SELECT display_name FROM v_members")).fetchall())
+            if args.action == "build":
+                issue = await OI.build(conn, llm, args.week, tz, root)
+            elif args.action == "drop":
+                issue = await OI.drop(conn, root, args.week, args.item, args.note)
+            elif args.action == "regenerate":
+                issue = await OI.regenerate(conn, llm, root, args.week, args.item, args.note, names)
+            elif args.action == "edit":
+                issue = await OI.edit(conn, root, args.week, args.item, args.heading, Path(args.text_file).read_text(),
+                                      names)
+            elif args.action == "approve":
+                issue = await OI.approve(conn, root, args.week, args.who)
+            else:
+                issue = OI.load_issue(root, args.week)
+    finally:
+        if not loaded_before and llm.usage.calls:
+            unload(model_name)
+    secs = issue["text"]["sections"]
+    return {"week": issue["week"], "status": issue["status"], **issue["summary"], "sections": len(secs),
+            "sections_ok": sum(1 for s in secs if s.get("ok") and not s.get("dropped")),
+            "sections_failed": sum(1 for s in secs if not s.get("ok")), "llm_calls": llm.usage.calls,
+            "path": str(root / issue["week"] / "review.html")}
+
+
 def _date(s: str) -> datetime:
     d = datetime.fromisoformat(s)
     return d if d.tzinfo else d.replace(tzinfo=UTC)
@@ -389,6 +433,14 @@ def main() -> None:
     sub.add_parser("serve-embed")
     d = sub.add_parser("derive")
     d.add_argument("--run", type=int, required=True)
+    o = sub.add_parser("observer")
+    o.add_argument("action", choices=("build", "drop", "regenerate", "edit", "approve", "refresh"))
+    o.add_argument("--week", required=True, help="ISO week, e.g. 2026-W52")
+    o.add_argument("--item", help="section key (see the review page)")
+    o.add_argument("--note", default="", help="the editor's reason or instruction (kept as feedback)")
+    o.add_argument("--heading")
+    o.add_argument("--text-file", help="edit: a file with the section's new text")
+    o.add_argument("--who", default="an admin")
     args = ap.parse_args()
     if args.command == "serve-embed":
         from panoptibot.analysis.embed import serve
@@ -411,6 +463,9 @@ def main() -> None:
         return
     if args.command == "derive":
         print(" ".join(f"{k}={v}" for k, v in sorted(asyncio.run(derive(url, args.run)).items())))
+        return
+    if args.command == "observer":
+        print(" ".join(f"{k}={v}" for k, v in asyncio.run(observer(url, args)).items()))
         return
     if args.command == "audit":
         if in_gpuq("AUDIT_GPU_RUN", sys.argv[1:]):   # the audit model needs both GPUs: hold them in gpuq

@@ -1,0 +1,235 @@
+"""Building, storing and reviewing Weekly Observer issues (private drafts).
+
+Issues live as files in a private directory on the GPU host (OBSERVER_DIR, created 0700, files 0600): issue.json
+with every candidate, verdict, score and section; the charts; review.html; discord.md. Nothing is posted anywhere:
+`approve` only records an editor's approval, and publishing needs its own authorisation.
+
+Privacy follows the source. Before every render, review action and approval, the evidence messages of each section
+are checked against v_messages; a section whose evidence was deleted, withheld or left scope is withdrawn (its text
+cleared), and candidates are pruned the same way. `refresh_all` does this for every stored issue.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import psycopg
+
+from panoptibot.analysis.store import code_version
+from panoptibot.observer import editor as ED
+from panoptibot.observer import facts as F
+from panoptibot.observer import lore as L
+from panoptibot.observer import render as RD
+from panoptibot.observer import writer as W
+
+LEDGER_KEYS = ("volume", "clock")
+
+
+def _dir(root: Path, label: str) -> Path:
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    d = root / label
+    d.mkdir(mode=0o700, exist_ok=True)
+    return d
+
+
+def _write(path: Path, data: bytes | str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data.encode() if isinstance(data, str) else data)
+
+
+def load_issue(root: Path, label: str) -> dict:
+    return json.loads((root / label / "issue.json").read_text())
+
+
+def history(root: Path, before: str) -> list[dict]:
+    """Earlier issues, most recent first (by label, so retrospective builds see only earlier weeks)."""
+    if not root.exists():
+        return []
+    labels = sorted((p.name for p in root.iterdir() if (p / "issue.json").exists() and p.name < before), reverse=True)
+    return [load_issue(root, l) for l in labels]
+
+
+def context_of(h: F.History):
+    """Lines the screen sees: an incident's excerpt, or each quoted message with its four neighbours either side."""
+    def f(c: ED.Candidate) -> list[dict]:
+        if c.kind == "incident":
+            return c.lines
+        shown = []
+        for line in c.lines:
+            m = h.by_id.get(line["id"])
+            if m is None:
+                continue
+            k = h.pos[m.id]
+            near = [x for x in h.msgs[max(0, k - 12):k + 13] if x.channel == m.channel]
+            j = next(i for i, x in enumerate(near) if x.id == m.id)
+            shown += near[max(0, j - 4):j + 5]
+        return ED._lines(h, list({x.id: x for x in shown}.values())) or c.lines
+    return f
+
+
+async def build(conn: psycopg.AsyncConnection, model, label: str, tz: ZoneInfo, root: Path) -> dict:
+    t0 = time.monotonic()
+    timings = {}
+    h = await F.load(conn, tz)
+    wk = F.week(label, tz)
+    week_start = lambda at: (at.astimezone(tz) - timedelta(days=at.astimezone(tz).weekday())).date()
+    names = frozenset(p.lower() for n in h.names.values() for p in n.split() if len(p) >= 3)
+    counts = L.count(((m.id, m.author, m.at, m.text) for m in h.msgs), week_start, names)
+    periods = {p: k for k, p in enumerate(counts.periods)}
+    focal_of = lambda w: periods.get(w.start.date())
+    focal = focal_of(wk)
+    if focal is None:
+        raise ValueError(f"no messages in {label}")
+    timings["load_and_count"] = round(time.monotonic() - t0, 1)
+
+    facts = F.weekly(h, wk, counts, focal, focal_of)
+    incidents = await F.incidents(conn, h, wk)
+    cands = [ED.from_fact(h, f) for f in facts] + [ED.from_incident(h, i) for i in incidents]
+    timings["candidates"] = round(time.monotonic() - t0, 1)
+    await ED.screen(model, cands, context_of(h))
+    timings["screen"] = round(time.monotonic() - t0, 1)
+    await ED.read(model, cands)
+    timings["read"] = round(time.monotonic() - t0, 1)
+    past = history(root, label)
+    summary = ED.select(cands, past)
+
+    ledger = {k: v for c in cands if c.key in LEDGER_KEYS for k, v in c.values.items()}
+    items = [{"key": "ledger", "kind": "ledger", "values": ledger, "lines": []}]
+    items += [W.item_for_prompt(c.as_dict()) for c in sorted(
+        (c for c in cands if c.selected and c.key not in LEDGER_KEYS), key=lambda c: -c.score)]
+    earlier = [i["text"]["sections"][0]["body"][:200] for i in past if i["text"].get("sections")]
+    text = await W.write(model, label, items, earlier, sorted(h.names.values()))
+    timings["write"] = round(time.monotonic() - t0, 1)
+
+    lore_keys = [c.key for c in cands if c.selected and c.kind.startswith("lore")]
+    png = RD.charts(h, wk, counts, focal, [k.split(":", 1)[1] for k in lore_keys][:4])
+    covered = await (await conn.execute(
+        "SELECT count(*) FILTER (WHERE a.message_id IS NOT NULL), count(*) FROM v_messages m"
+        " LEFT JOIN analysis.assignments a ON a.message_id = m.id WHERE m.created_at >= %s AND m.created_at < %s",
+        (wk.start, wk.end))).fetchone()
+    issue = {
+        "week": label, "range": f"{wk.start:%a %d %b %Y} to {wk.end:%a %d %b %Y} ({tz.key})", "status": "draft",
+        "built_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "summary": summary, "ledger": ledger, "text": text, "first_term_key": lore_keys[0] if lore_keys else None,
+        "candidates": [c.as_dict() for c in cands],
+        "selected": [{"key": c.key, "kind": c.kind, "values": c.values} for c in cands if c.selected],
+        "coverage": (f"{covered[0]} of {covered[1]} messages of the week are in the conversation graph. History on "
+                     f"record starts {counts.periods[0]:%d %b %Y}; 'first observed' means the earliest visible use. "
+                     "Deleted, withheld and opted-out messages are never counted."),
+        "provenance": {"model": model.model, "prompt_sha": W.PROMPT_SHA, "code": code_version(),
+                       "seconds": timings, "usage": model.usage.as_dict(),
+                       "parameters": {"floor": ED.FLOOR, "budgets": [ED.INCIDENT_BUDGET, ED.FACT_BUDGET],
+                                      "repeat_window": ED.REPEAT_WINDOW, "prior_tokens": L.PRIOR_TOKENS}},
+        "log": [],
+    }
+    d = _dir(root, label)
+    for name, data in png.items():
+        _write(d / name, data)
+    await refresh(conn, root, issue)
+    return issue
+
+
+async def visible(conn: psycopg.AsyncConnection, ids: list[int]) -> set[int]:
+    return {r[0] for r in await (await conn.execute("SELECT id FROM v_messages WHERE id = ANY(%s)", (ids,))).fetchall()}
+
+
+async def refresh(conn: psycopg.AsyncConnection, root: Path, issue: dict) -> dict:
+    """Privacy check, then save and render. A section or candidate whose evidence left the views is withdrawn."""
+    ids = sorted({i for c in issue["candidates"] for i in c["messages"] + [l["id"] for l in c["lines"]]})
+    seen = await visible(conn, ids)
+    gone = set(ids) - seen
+    if gone:
+        withdrawn = {c["key"] for c in issue["candidates"] if gone & set(c["messages"] + [l["id"] for l in c["lines"]])}
+        for c in issue["candidates"]:
+            c["lines"] = [l for l in c["lines"] if l["id"] in seen]
+            c["messages"] = [m for m in c["messages"] if m in seen]
+            if c["key"] in withdrawn:
+                c["selected"], c["why_not"] = False, "evidence withdrawn (deleted, opted out or out of scope)"
+                c["values"] = {k: v for k, v in c["values"].items() if k not in ("title", "description")}
+                c["read"] = None
+                if c["screen"]:
+                    c["screen"]["reason"] = ""
+        for s in issue["text"]["sections"]:
+            if s["item"] in withdrawn:
+                s.update(heading="", body="", ok=False, withdrawn=True)
+        issue["selected"] = [x for x in issue["selected"] if x["key"] not in withdrawn]
+        issue["log"].append(f"{_now()} withdrew {len(withdrawn)} items whose evidence left the views")
+        if issue["status"] == "approved":
+            issue["status"] = "draft"
+    d = _dir(root, issue["week"])
+    _write(d / "issue.json", json.dumps(issue, ensure_ascii=False, indent=1, default=str))
+    png = {p.name: p.read_bytes() for p in d.glob("*.png")}
+    _write(d / "review.html", RD.review_html(issue, png))
+    _write(d / "discord.md", "\n\n---\n\n".join(RD.discord_messages(issue)))
+    return issue
+
+
+async def refresh_all(conn: psycopg.AsyncConnection, root: Path) -> int:
+    n = 0
+    for issue in history(root, "\uffff"):
+        await refresh(conn, root, issue)
+        n += 1
+    return n
+
+
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+async def drop(conn, root: Path, label: str, key: str, note: str) -> dict:
+    """Remove a section (an editor's decision, logged with the note as feedback for later)."""
+    issue = load_issue(root, label)
+    for s in issue["text"]["sections"]:
+        if s["item"] == key:
+            s["dropped"] = True
+    for c in issue["candidates"]:
+        if c["key"] == key:
+            c["selected"], c["why_not"] = False, f"dropped by editor: {note}"
+    issue["log"].append(f"{_now()} dropped {key}: {note}")
+    issue["status"] = "draft"
+    return await refresh(conn, root, issue)
+
+
+async def regenerate(conn, model, root: Path, label: str, key: str, note: str, member_names: list[str]) -> dict:
+    """Rewrite one section from its item, with the editor's note as a further instruction."""
+    issue = load_issue(root, label)
+    cand = next((c for c in issue["candidates"] if c["key"] == key), None)
+    item = ({"key": "ledger", "kind": "ledger", "values": issue["ledger"], "lines": []} if key == "ledger"
+            else W.item_for_prompt(cand))
+    out = await W._checked(model, item, "", "", member_names, [f"the editor asked for a rewrite: {note}"])
+    issue["text"]["sections"] = [out if s["item"] == key else s for s in issue["text"]["sections"]]
+    issue["log"].append(f"{_now()} regenerated {key}: {note} ({'passes' if out['ok'] else 'fails'} the checks)")
+    issue["status"] = "draft"
+    return await refresh(conn, root, issue)
+
+
+async def edit(conn, root: Path, label: str, key: str, heading: str | None, body: str, member_names: list[str]) -> dict:
+    """An editor's own text for a section; still checked, and the problems are shown, but the editor decides."""
+    issue = load_issue(root, label)
+    cand = next((c for c in issue["candidates"] if c["key"] == key), None)
+    item = ({"key": "ledger", "kind": "ledger", "values": issue["ledger"], "lines": []} if key == "ledger"
+            else W.item_for_prompt(cand))
+    problems = W.verify(body, item, member_names)
+    for s in issue["text"]["sections"]:
+        if s["item"] == key:
+            s.update(body=body, ok=True, edited=True, problems=s.get("problems", []) + [problems])
+            if heading:
+                s["heading"] = heading
+    issue["log"].append(f"{_now()} edited {key} by hand ({len(problems)} check warnings)")
+    issue["status"] = "draft"
+    return await refresh(conn, root, issue)
+
+
+async def approve(conn, root: Path, label: str, who: str) -> dict:
+    """Records approval after a final privacy check. Does not post anything."""
+    issue = await refresh(conn, root, load_issue(root, label))
+    if any(s.get("withdrawn") for s in issue["text"]["sections"]):
+        raise ValueError("a section was withdrawn for privacy since review: review again before approving")
+    issue["status"] = "approved"
+    issue["log"].append(f"{_now()} approved by {who} (not posted: publishing is not enabled)")
+    return await refresh(conn, root, issue)
