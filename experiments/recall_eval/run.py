@@ -193,6 +193,8 @@ async def score() -> dict:
             span.setdefault(cid, [at, at])
             span[cid][0], span[cid][1] = min(span[cid][0], at), max(span[cid][1], at)
         bm = BM25({r[0]: tokens(r[4]) for r in rows})
+        cache_path = private("parsed.json")
+        cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
         results = []
         for it in q["items"]:
             for kind, query in it["queries"].items():
@@ -203,21 +205,28 @@ async def score() -> dict:
                 dense3 = by_conversation(dense_hits, conv_of, "top3")
                 lex = by_conversation(lex_hits, conv_of)
                 hybrid = rrf(dense, lex)
-                parsed = await llm.json(PARSE_PROMPT.format(today=today, members=", ".join(sorted(names.values())),
-                                                            query=query), PARSE_SCHEMA, think=False, max_tokens=300)
-                filtered = hybrid
-                if isinstance(parsed, dict):
+                if query not in cache:
+                    cache[query] = await llm.json(PARSE_PROMPT.format(
+                        today=today, members=", ".join(sorted(names.values())), query=query), PARSE_SCHEMA,
+                        think=False, max_tokens=300)
+                parsed = cache[query]
+
+                def constrained(ranking):
+                    if not isinstance(parsed, dict):
+                        return ranking
                     want = {p.lower() for p in parsed.get("people") or [] if isinstance(p, str)}
-                    lo = _day(parsed.get("after"), tz)
-                    hi = _day(parsed.get("before"), tz)
-                    keep = [c for c in hybrid if want <= people[c]
-                            and (lo is None or span[c][1] >= lo) and (hi is None or span[c][0] < hi + timedelta(days=1))]
-                    filtered = keep or hybrid
+                    lo, hi = _day(parsed.get("after"), tz), _day(parsed.get("before"), tz)
+                    keep = [c for c in ranking if want <= people[c] and (lo is None or span[c][1] >= lo)
+                            and (hi is None or span[c][0] < hi + timedelta(days=1))]
+                    return keep or ranking
+                filtered = constrained(hybrid)
+                dense_filtered = constrained(dense)
                 ranks = {name: (r.index(it["conversation"]) + 1 if it["conversation"] in r else None)
                          for name, r in (("dense", dense), ("dense_top3", dense3), ("bm25", lex), ("hybrid", hybrid),
-                                         ("hybrid_filtered", filtered))}
+                                         ("hybrid_filtered", filtered), ("dense_filtered", dense_filtered))}
                 results.append({"conversation": it["conversation"], "bucket": it["bucket"], "kind": kind,
                                 "leak": kind == "gist" and it["gist_leaks"], "ranks": ranks})
+        save("parsed.json", cache)
         save("results.json", {"made": datetime.now(UTC).isoformat(), "results": results,
                               "usage": llm.usage.as_dict()})
     return metrics(results)
