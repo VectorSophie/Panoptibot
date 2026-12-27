@@ -196,8 +196,8 @@ async def score() -> dict:
         results = []
         for it in q["items"]:
             for kind, query in it["queries"].items():
-                vec = await R.embed_query(url, token, query)
-                dense_hits = R.search(env("QDRANT_URL"), env("QDRANT_API_KEY"), vec, None, None, None)
+                vec = await retried(R.embed_query, url, token, query)
+                dense_hits = await retried(R.search, env("QDRANT_URL"), env("QDRANT_API_KEY"), vec, None, None, None)
                 lex_hits = bm.search(tokens(query))
                 dense = by_conversation(dense_hits, conv_of)
                 dense3 = by_conversation(dense_hits, conv_of, "top3")
@@ -221,6 +221,18 @@ async def score() -> dict:
         save("results.json", {"made": datetime.now(UTC).isoformat(), "results": results,
                               "usage": llm.usage.as_dict()})
     return metrics(results)
+
+
+async def retried(f, *args, attempts: int = 5):
+    """The tailnet drops a connection now and then (it cost one scoring run): retry with backoff."""
+    for k in range(attempts):
+        try:
+            out = f(*args)
+            return await out if asyncio.iscoroutine(out) else out
+        except (R.Unavailable, OSError):
+            if k == attempts - 1:
+                raise
+            await asyncio.sleep(5 * 2 ** k)
 
 
 def _day(s, tz):
