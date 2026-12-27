@@ -311,6 +311,42 @@ def lore_facts(h: History, wk: Week, counts: L.Counts, focal: int) -> list[Fact]
     return facts
 
 
+ANNIVERSARIES = (26, 52, 104)
+ADOPTION_MARKS = (5, 10, 15, 20)
+
+
+def lore_history(h: History, wk: Week, counts: L.Counts, focal: int) -> list[Fact]:
+    """Long-range lore facts: a server expression first observed 26, 52 or 104 weeks ago that is still in use, and
+    an expression reaching a round number of people this week. As of the focal week only."""
+    facts = []
+    for t, by in counts.by_term.items():
+        uses_now = by.get(focal, 0)
+        if not uses_now:
+            continue
+        first = min(by)
+        age = focal - first
+        if age in ANNIVERSARIES or any(len(_people_through(counts, t, focal)) >= m > len(_people_through(
+                counts, t, focal - 1)) for m in ADOPTION_MARKS):
+            l = L.life(counts, t, focal)
+            if l is None or l.specificity < 2 or l.people < 3:
+                continue
+            at, author, mid = counts.first[t]
+            values = {"term": t, "first_observed": at.astimezone(h.tz).strftime("%Y-%m-%d"),
+                      "first_observed_by": h.names.get(author, "someone"), "weeks_since_first": age,
+                      "uses_ever": l.total, "people_ever": l.people, "uses_this_week": uses_now,
+                      "peak_week": str(counts.periods[l.peak_period]), "peak_week_uses": l.peak_uses}
+            key = f"lore_age:{t}:{age}" if age in ANNIVERSARIES else f"lore_people:{t}:{l.people}"
+            facts.append(Fact(key, "lore_history", values, min(1.0, 0.35 + L.score(l) / 400),
+                              "First observed use and adoption as of this week (anniversaries at 26, 52 and 104 "
+                              "weeks; adoption marks at 5, 10, 15 and 20 people). First observed is not necessarily "
+                              "the origin.", people=[author], messages=[mid]))
+    return sorted(facts, key=lambda f: -f.interest)[:6]
+
+
+def _people_through(counts: L.Counts, term: str, k: int) -> set[int]:
+    return {a for p, s in counts.people[term].items() if p <= k for a in s}
+
+
 def year_ago(h: History, wk: Week, counts: L.Counts, focal_of) -> list[Fact]:
     then = wk.shifted(-52)
     ms = h.between(then.start, then.end)
@@ -410,4 +446,4 @@ def excerpt(h: History, inc: Incident, n: int = EXCERPT) -> list[Msg]:
 
 def weekly(h: History, wk: Week, counts: L.Counts, focal: int, focal_of) -> list[Fact]:
     return [*volume(h, wk), *clock(h, wk), *people(h, wk), *reactions(h, wk), *pairs(h, wk), *milestones(h, wk),
-            *lore_facts(h, wk, counts, focal), *year_ago(h, wk, counts, focal_of)]
+            *lore_facts(h, wk, counts, focal), *lore_history(h, wk, counts, focal), *year_ago(h, wk, counts, focal_of)]

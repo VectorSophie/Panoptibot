@@ -161,3 +161,54 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@requires_db
+class ChronicleTest(unittest.IsolatedAsyncioTestCase):
+    async def test_later_evidence_raises_significance_only_as_of(self) -> None:
+        from panoptibot.observer import chronicle as C
+        from panoptibot.observer import facts as F
+        from panoptibot.observer import lore as L
+        async with fresh_database() as url:
+            async with await psycopg.AsyncConnection.connect(url, autocommit=True) as conn:
+                await conn.execute("""
+                    INSERT INTO channels (id, name, kind, in_scope) VALUES (1, 'general', 'TextChannel', true);
+                    INSERT INTO members (id, display_name, is_bot) VALUES (10, 'ann', false), (11, 'ben', false),
+                                                                          (12, 'cyd', false)""")
+                t0 = datetime(2026, 3, 2, tzinfo=UTC)
+                plan = [(1, 0, "the zorbo begins"), (2, 0, "zorbo indeed"), (3, 0, "what is a zorbo"),
+                        (4, 0, "fine weather"), (5, 0, "very fine"),                         # a second, plain one
+                        (6, 14, "remember the zorbo"), (7, 14, "zorbo forever"), (8, 14, "zorbo zorbo")]
+                for mid, day, text in plan:
+                    await conn.execute(
+                        "INSERT INTO messages (id, channel_id, author_id, created_at, content, content_state, source,"
+                        " reply_to_id) VALUES (%s, 1, %s, %s, %s, 'stored', 'live', %s)",
+                        (mid, 10 + mid % 3, t0 + timedelta(days=day, minutes=mid), text, 1 if mid == 6 else None))
+                convs = []
+                for members in ((1, 2, 3), (4, 5), (6, 7, 8)):
+                    (cid,), = await (await conn.execute(
+                        "INSERT INTO analysis.conversations (container_id) VALUES (1) RETURNING id")).fetchall()
+                    convs.append(cid)
+                    for m in members:
+                        await conn.execute("INSERT INTO analysis.assignments (message_id, conversation_id, decision)"
+                                           " VALUES (%s, %s, 'join')", (m, cid))
+                await conn.execute("INSERT INTO analysis.relations (a_id, b_id, kind, origin) VALUES"
+                                   " (%s, %s, 'references', 'run')", (convs[0], convs[2]))
+                h = await F.load(conn, TZ)
+                counts = L.count([(m.id, m.author, m.at, m.text) for m in h.msgs],
+                                 lambda at: (at - timedelta(days=at.weekday())).date())
+                later = {e.key: e for e in await C.conversations(conn, h, counts, t0 + timedelta(days=30))}
+                before = {e.key: e for e in await C.conversations(conn, h, counts, t0 + timedelta(days=7))}
+            first = later[f"conv:{convs[0]}"]
+            self.assertEqual([r["kind"] for r in first.evidence["later_relations"]], ["references"])
+            self.assertEqual(first.evidence["replies_in_from_later"], [6])
+            self.assertGreater(first.significance, later[f"conv:{convs[1]}"].significance)
+            self.assertEqual(before[f"conv:{convs[0]}"].significance, 0.0)      # nothing later existed yet
+            self.assertNotIn(f"conv:{convs[2]}", before)
+            snap = C.snapshot(list(later.values()), t0, C.snapshot(list(before.values()), t0, None))
+            self.assertEqual([c["key"] for c in snap["changed"]], [f"conv:{convs[0]}"])
+
+    def test_spearman(self) -> None:
+        from panoptibot.observer import chronicle as C
+        self.assertAlmostEqual(C.spearman([1, 2, 3, 4], [10, 20, 30, 40]), 1.0)
+        self.assertAlmostEqual(C.spearman([1, 2, 3, 4], [4, 3, 2, 1]), -1.0)

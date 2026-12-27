@@ -11,10 +11,12 @@
   panoptibot-analysis stats                          counts: decisions, flags, sizes, reply checks, titles, backlog
   panoptibot-analysis serve-embed                    /recall query embeddings on the CPU (EMBED_BIND, EMBED_PORT, EMBED_TOKEN)
   panoptibot-analysis derive --run ID                vectors, subtopics, relations (GPU; started by the runs above)
-  panoptibot-analysis observer build --week 2026-W52 Weekly Observer private draft (OBSERVER_DIR, SERVER_TZ)
+  panoptibot-analysis observer build --week 2026-W52 [--week ...]
+                                                     Weekly Observer private drafts (OBSERVER_DIR, SERVER_TZ)
   panoptibot-analysis observer drop|regenerate|edit|approve|refresh --week W [--item KEY] [--note TEXT]
                                                      review a draft; nothing is ever posted
   panoptibot-analysis lore                           Lore Evolution private report (OBSERVER_DIR/lore.html), no model
+  panoptibot-analysis chronicle                      Chronicle private report and snapshot (OBSERVER_DIR), no model
 
 Nothing is assigned until `backfill` starts a container; `nightly` then keeps it current. Validate on a bounded
 window first (one --container, a small --phase-a-days, --phases a) before an unrestricted backfill.
@@ -379,19 +381,20 @@ async def observer(url: str, args) -> dict:
         async with await connect(url) as conn, llm:
             await OI.refresh_all(conn, root)          # privacy first, for every stored draft
             names = sorted(n for (n,) in await (await conn.execute("SELECT display_name FROM v_members")).fetchall())
-            if args.action == "build":
-                issue = await OI.build(conn, llm, args.week, tz, root)
+            if args.action == "build":      # several weeks: oldest first, so each sees the issues before it
+                for week in sorted(args.week):
+                    issue = await OI.build(conn, llm, week, tz, root)
             elif args.action == "drop":
-                issue = await OI.drop(conn, root, args.week, args.item, args.note)
+                issue = await OI.drop(conn, root, args.week[0], args.item, args.note)
             elif args.action == "regenerate":
-                issue = await OI.regenerate(conn, llm, root, args.week, args.item, args.note, names)
+                issue = await OI.regenerate(conn, llm, root, args.week[0], args.item, args.note, names)
             elif args.action == "edit":
-                issue = await OI.edit(conn, root, args.week, args.item, args.heading, Path(args.text_file).read_text(),
+                issue = await OI.edit(conn, root, args.week[0], args.item, args.heading, Path(args.text_file).read_text(),
                                       names)
             elif args.action == "approve":
-                issue = await OI.approve(conn, root, args.week, args.who)
+                issue = await OI.approve(conn, root, args.week[0], args.who)
             else:
-                issue = OI.load_issue(root, args.week)
+                issue = OI.load_issue(root, args.week[0])
     finally:
         if not loaded_before and llm.usage.calls:
             unload(model_name)
@@ -417,6 +420,40 @@ async def lore(url: str) -> dict:
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     OI._write(root / "lore.html", page)
     return counts | {"path": str(root / "lore.html")}
+
+
+async def chronicle(url: str) -> dict:
+    import json as _json
+    from datetime import timedelta as _td
+    from pathlib import Path
+    from zoneinfo import ZoneInfo
+
+    from panoptibot.observer import chronicle as C
+    from panoptibot.observer import facts as F
+    from panoptibot.observer import issue as OI
+    from panoptibot.observer import lore as L
+
+    root = Path(env("OBSERVER_DIR", "observer")).expanduser()
+    tz = ZoneInfo(env("SERVER_TZ", "UTC"))
+    asof = datetime.now(UTC)
+    async with await connect(url) as conn:
+        h = await F.load(conn, tz)
+        names = frozenset(p.lower() for n in h.names.values() for p in n.split() if len(p) >= 3)
+        week_start = lambda at: (at.astimezone(tz) - _td(days=at.astimezone(tz).weekday())).date()
+        counts = L.count(((m.id, m.author, m.at, m.text) for m in h.msgs), week_start, names)
+        events = await C.conversations(conn, h, counts, asof) + C.lore_births(h, counts)
+    snaps = root / "chronicle"
+    snaps.mkdir(mode=0o700, parents=True, exist_ok=True)
+    previous = sorted(snaps.glob("*.json"))
+    snap = C.snapshot(events, asof, _json.loads(previous[-1].read_text()) if previous else None)
+    OI._write(snaps / f"{asof:%Y-%m-%dT%H%M}.json", C.dumps(snap))
+    OI._write(root / "chronicle.html", C.report(h, events, snap))
+    convs = [e for e in events if e.kind == "conversation"]
+    return {"conversations": len(convs), "with_later_evidence": sum(e.significance > 0 for e in convs),
+            "sleepers": sum(e.sleeper for e in convs), "lore_births": len(events) - len(convs),
+            "spearman_prominence_significance": round(C.spearman([e.prominence for e in convs],
+                                                                 [e.significance for e in convs]), 3),
+            "changed_since_previous": len(snap["changed"]), "path": str(root / "chronicle.html")}
 
 
 def _date(s: str) -> datetime:
@@ -453,13 +490,14 @@ def main() -> None:
     d.add_argument("--run", type=int, required=True)
     o = sub.add_parser("observer")
     o.add_argument("action", choices=("build", "drop", "regenerate", "edit", "approve", "refresh"))
-    o.add_argument("--week", required=True, help="ISO week, e.g. 2026-W52")
+    o.add_argument("--week", required=True, action="append", help="ISO week, e.g. 2026-W52 (build: repeatable)")
     o.add_argument("--item", help="section key (see the review page)")
     o.add_argument("--note", default="", help="the editor's reason or instruction (kept as feedback)")
     o.add_argument("--heading")
     o.add_argument("--text-file", help="edit: a file with the section's new text")
     o.add_argument("--who", default="an admin")
     sub.add_parser("lore")
+    sub.add_parser("chronicle")
     args = ap.parse_args()
     if args.command == "serve-embed":
         from panoptibot.analysis.embed import serve
@@ -482,6 +520,9 @@ def main() -> None:
         return
     if args.command == "derive":
         print(" ".join(f"{k}={v}" for k, v in sorted(asyncio.run(derive(url, args.run)).items())))
+        return
+    if args.command == "chronicle":
+        print(" ".join(f"{k}={v}" for k, v in asyncio.run(chronicle(url)).items()))
         return
     if args.command == "lore":
         print(" ".join(f"{k}={v}" for k, v in asyncio.run(lore(url)).items()))

@@ -108,6 +108,24 @@ class ReportTest(unittest.TestCase):
         self.assertIn("exposure", page)
 
 
+class LoreHistoryTest(unittest.TestCase):
+    def test_anniversary_and_adoption_mark(self) -> None:
+        from zoneinfo import ZoneInfo
+        from panoptibot.observer import facts as F
+        weeks = {w: list(FILLER) for w in range(27)}
+        weeks[0] += [(1, "zorbo"), (2, "zorbo"), (3, "zorbo"), (1, "zorbo")]
+        weeks[26] += [(2, "zorbo"), (3, "zorbo")]
+        for k, w in ((4, 20), (5, 21), (6, 26)):    # "blorpy" reaches its fifth person in week 26
+            weeks[w] += [(k, "blorpy"), (1, "blorpy"), (2, "blorpy")]
+        msgs = [F.Msg(mid, a, 7, at, None, text, False) for mid, a, at, text in chat(weeks)]
+        h = F.History(ZoneInfo("UTC"), msgs, {k: f"p{k}" for k in range(1, 10)}, {7: ("general", None)}, {})
+        c = L.count([(m.id, m.author, m.at, m.text) for m in msgs], week_of)
+        got = {f.key: f for f in F.lore_history(h, None, c, 26)}
+        self.assertIn("lore_age:zorbo:26", got)
+        self.assertEqual(got["lore_age:zorbo:26"].values["people_ever"], 3)
+        self.assertTrue(any(k.startswith("lore_people:blorpy:") for k in got))
+
+
 class SurpriseTest(unittest.TestCase):
     def test_tail_probability(self) -> None:
         self.assertEqual(L.poisson_surprise(2, 3.0), 0.0)                     # fewer than expected: no surprise
