@@ -79,6 +79,9 @@ class WriterFallbackTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(out["whole_issue_failed"])
         self.assertEqual([s["item"] for s in out["sections"]], ["ledger", "x"])
         self.assertTrue(all(s["ok"] for s in out["sections"]))
+        self.assertTrue(all(s.get("written_alone") for s in out["sections"]))
+        self.assertEqual([(c["think"], c["valid"]) for c in out["calls"]], [(True, False), (False, False)])
+        self.assertEqual(out["calls"][-1]["sections_returned"], 0)
 
 
 class FakeModel:

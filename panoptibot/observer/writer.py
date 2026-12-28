@@ -155,28 +155,38 @@ async def write(model, week: str, items: list[dict], earlier: list[str], member_
     (item_for_prompt); the first is the ledger."""
     prompt = ISSUE_PROMPT.format(voice=VOICE, week=week, earlier=json.dumps(earlier[:4]),
                                  items=json.dumps(items, ensure_ascii=False, indent=1))
-    out = await model.json(prompt, ISSUE_SCHEMA, think=True, max_tokens=12000, temperature=0.7)
-    if not isinstance(out, dict):    # e.g. thinking ran out of tokens: once more without it, then section by section
-        out = await model.json(prompt, ISSUE_SCHEMA, think=False, max_tokens=6000, temperature=0.7)
-    if not isinstance(out, dict):
+    calls: list[dict] = []           # finish reasons and counts only, for diagnosing short or failed replies
+    out = None
+    for think, max_tokens in ((True, 12000), (False, 6000)):  # e.g. thinking ran out of tokens: once more without it
+        info: dict = {"think": think}
+        out = await model.json(prompt, ISSUE_SCHEMA, think=think, max_tokens=max_tokens, temperature=0.7, info=info)
+        info["valid"] = isinstance(out, dict)
+        calls.append(info)
+        if info["valid"]:
+            break
+    if not isinstance(out, dict):    # then section by section
         out = {"headline": "", "sections": [], "closing": "", "fallback": True}
     by_key = {i["key"]: i for i in items}
+    returned = [s.get("item") for s in out.get("sections", []) if isinstance(s, dict)]
+    calls[-1].update(items=len(items), sections_returned=len(returned),
+                     sections_matched=len({k for k in returned if k in by_key}))
     sections = []
     for s in out.get("sections", []):
-        item = by_key.get(s.get("item"))
+        item = by_key.get(s.get("item")) if isinstance(s, dict) else None
         if item is None or any(x["item"] == item["key"] for x in sections):
             continue
         sections.append(await _checked(model, item, s.get("heading", ""), s.get("body", ""), member_names))
     for item in items:               # an item the writer skipped gets its own call
         if not any(x["item"] == item["key"] for x in sections):
             sections.append(await _checked(model, item, "", "", member_names, ["the section was missing"]))
+            sections[-1]["written_alone"] = True
     order = {i["key"]: k for k, i in enumerate(items)}
     sections.sort(key=lambda s: order[s["item"]])
     closing = out.get("closing", "")
     if closing and [p for p in verify(closing, {"values": {}, "lines": []}, member_names) if "words" not in p]:
         closing = ""                 # the closing has no item: no numbers, quotes or names allowed
     return {"headline": out.get("headline", "")[:120], "sections": sections, "closing": closing,
-            "whole_issue_failed": bool(out.get("fallback"))}
+            "whole_issue_failed": bool(out.get("fallback")), "calls": calls}
 
 
 async def _checked(model, item, heading, body, member_names, problems=None) -> dict:

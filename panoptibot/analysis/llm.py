@@ -46,10 +46,11 @@ class LLM:
         assert self._session is not None
         await self._session.close()
 
-    async def json(self, prompt: str, schema: dict, *, think: bool, max_tokens: int, temperature: float = 0.0) -> dict | None:
+    async def json(self, prompt: str, schema: dict, *, think: bool, max_tokens: int, temperature: float = 0.0,
+                   info: dict | None = None) -> dict | None:
         """One call; returns the parsed object, or None when the output is not valid JSON. Connection errors and
         502/503 are retried with the spike's backoff; 429 (the endpoint busy with other work) is waited out for up to
-        BUSY_PATIENCE seconds."""
+        BUSY_PATIENCE seconds. `info`, when given, receives the finish reason and token counts (never text)."""
         assert self._session is not None and self._sem is not None
         body = {
             "model": self.model, "messages": [{"role": "user", "content": prompt}], "temperature": temperature,
@@ -88,6 +89,9 @@ class LLM:
         usage = data.get("usage") or {}
         self.usage.prompt_tokens += int(usage.get("prompt_tokens", 0))
         self.usage.completion_tokens += int(usage.get("completion_tokens", 0))
+        if info is not None:
+            info.update(finish=data["choices"][0].get("finish_reason"),
+                        completion_tokens=int(usage.get("completion_tokens", 0)))
         content = (data["choices"][0]["message"].get("content") or "").strip()  # reasoning_content is dropped
         try:
             out = json.loads(content)
