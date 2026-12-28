@@ -17,6 +17,33 @@ They are related, but their objectives and supervision differ, so one score must
 | personal relevance | what a given member would want to catch up on | none (Catch-up stays off) | implicit engagement (replies, reactions, return visits) |
 | cultural importance | which expressions are the community's own | lore statistics | none needed for counts; meaning change needs contexts |
 
+## 1a. Revisions (2026-12-28)
+
+What changed since the first version, from the pipeline and report reviews ([Observer design, sections 6 and
+7](../specs/2026-12-27-weekly-observer-design.md#6-review-of-the-pipeline-2026-12-28)) and the
+[audit probe](../../../experiments/audit_probe/README.md). Training is still not authorised.
+
+- Labels now have a source. The review pages record per-section verdicts, humour, accuracy, interpretation errors,
+  repetition, near misses that should have been in, screen decisions, Lore readings and Chronicle judgments, stored
+  with `notes` as labels. Proposals 3.1 (sensitivity) and 3.4 (interestingness) start from these. A few weeks of
+  notes are evaluation data, not training data; the order stays measure first, learn later.
+- Uncertainty before labels. A second, sampled screening opinion marks where the screen disagrees with itself; the
+  review shows those first. The same idea (disagreement between samples or between signals) chooses which Lore
+  expressions to ask about. That is the cheap form of active learning: few marks, chosen where they inform most.
+- Two significance objectives, kept apart. Chronicle now counts evidence within a fixed 14-day horizon, and
+  prominence (observable when a conversation ends) correlates weakly with significance (0.24). Proposal 3.3
+  forecasts significance at a fixed horizon from features as of the conversation's end; the Observer's immediate
+  interest is proposal 3.4, labelled by editors. They must not share a label or a split.
+- Sleepers rested on one model-judged relation each. Any significance label built from judged relations inherits
+  the judge's errors, so 3.3 should weight explicit replies and expression adoption (observations) above judged
+  relations, and report both.
+- The coherence audit's verdicts were an artefact of its presentation. Model judgments used as labels need a
+  control set before use, as the probe did; this applies to the screen, the editor's read and the relation judge.
+- Lore's "is it known outside the server" is a model reading (Qwen4, from its training data). It is a feature to be
+  validated against the Lore review, not ground truth.
+- Retrieval: the admins' own queries now have an intake (`experiments/recall_eval`, `real_queries.json`).
+  Proposal 3.2 decides from them, not from synthetic queries alone.
+
 ## 2. The decision that gates training
 
 Roadmap principle 7 says no training on Discord content without explicit authorisation. Every proposal below that

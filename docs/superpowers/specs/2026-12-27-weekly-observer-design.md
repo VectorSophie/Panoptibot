@@ -81,11 +81,23 @@ to publication only after an admin approves, and only once posting is authorised
 
 `observer drop|regenerate|edit|notes|approve|refresh --week W [--item KEY] [--note TEXT]`.
 
-The review page itself records marks per section (keep, drop or edit; funny 0 to 3; accurate; missed by the
-screen; a note) and right or wrong for each candidate the screen kept out, whose evidence it shows collapsed. The
-marks stay in the browser until saved as a file; `observer notes --week W --file F --who NAME` stores them with the
-issue as labels. A privacy withdrawal also removes notes about the withdrawn material. A private index
-(`index.html` in `OBSERVER_DIR`) links every draft and report.
+The review pages record marks, all optional (an unmarked item is not approval):
+- the issue as a whole: captures the week, narrator and humour (0 to 3), the screen kept out too much, incidents
+  worth including that are not there at all;
+- per section: keep, drop or edit; funny; accurate; uninteresting; repeats earlier issues; facts right but
+  interpretation wrong; should not be featured (missed by the screen); a note. Each section also lists the kinds
+  of claim it makes that the verifier cannot check;
+- screened-out candidates, ten first: those where a second, sampled screening disagreed (`observer
+  second-opinion`, a model opinion stored apart from labels), then judgement-call categories only, then a single
+  category; right or wrong;
+- near misses: the publishable candidates that came closest, with "should have been in".
+
+Lore, Chronicle and Atlas pages take marks too (an expression's reading, an event's importance, a page note). The
+marks stay in the browser until saved as a file; `panoptibot-analysis notes --file F --who NAME` stores them, with
+the issue or beside the report. A privacy withdrawal removes notes about withdrawn material, and report runs prune
+notes whose item left the views. `observer snapshot --name N` freezes the drafts as a baseline, and `observer build
+--variant N` writes improved variants beside them; both are covered by the privacy refresh and shown read-only. A
+private index (`index.html` in `OBSERVER_DIR`) links everything.
 
 - Drop removes a section. Regenerate rewrites it with the editor's note. Edit replaces it with the editor's text,
   which is still checked, with the problems shown, though the editor decides.

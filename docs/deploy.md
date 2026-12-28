@@ -357,6 +357,19 @@ expression, whether it is known outside the server (only the expression is sent)
 `OBSERVER_DIR/lore_known.json`. No timer is installed, and building issues stays manual until the admins have
 reviewed drafts.
 
+## Audit in context, stage 0, review notes (2026-12-28)
+
+- The 142 audit split proposals were set to `obsolete` as the owner, with `args.obsoleted` holding the previous
+  status, time and reason; their audit rows are untouched. The ids are in `backups/` as a CSV. To undo:
+  `UPDATE analysis.corrections SET status = 'proposed', decided_at = NULL, args = args - 'obsoleted'
+  WHERE args ? 'obsoleted'`.
+- The GPU-host checkout runs the coherence audit in context from the next weekly run (no migration).
+- Migration 008 (`analysis.obsolete_proposals`) is written and tested but not deployed. Deploy it like 007 (dump,
+  build, `init-db` with `lock_timeout`, restart) before the first expansion stage; until then rebuilds skip it.
+- Review notes: save a page's marks as a file, copy it to the GPU host, and run `panoptibot-analysis notes --file F
+  --who NAME`. `observer second-opinion --week W ...` loads Qwen4 (one GPU) for about 550 thinking calls over the
+  five drafts; run it when a GPU is free.
+
 ## `/recall` narrowing and the container start (deployed 2026-12-28)
 
 No migration. The bot image was rebuilt from b52cf81 (the recall hints of 5c8062c, and a container that starts

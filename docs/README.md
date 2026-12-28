@@ -22,6 +22,10 @@
 - Analysis methods, models and evaluation: measured so far only in the experimental spike. Production pages come
   with spec 2, holding only measured results.
 
+**Decide**
+- [Decisions, approvals and reviews](decisions.md): what is approved, what needs a decision, what only the admins'
+  review can supply, and what waits on what.
+
 **History**
 - [Devlog](DEVLOG.md): what was built, tried, dropped and decided, newest at the bottom.
 

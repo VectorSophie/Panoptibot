@@ -1,6 +1,8 @@
 # Historical expansion: a staged plan (2026-12-28)
 
-Status: proposed, not started. The unrestricted archive run stays off until this plan is approved. All numbers
+Status: stage 0 approved and done (2026-12-28: implemented and tested on the scratch database; migration 008 not
+yet in production). Stage 1 awaits a decision. The unrestricted archive run stays off, and the CLI now refuses
+phase B without a stage start date. All numbers
 below are measured from production run records (`analysis.runs` 1 to 17), table sizes and the message store on
 2026-12-28, unless marked as an estimate.
 
@@ -113,21 +115,27 @@ Checks after each stage, all counts:
 - storage on both hosts; Recall latency;
 - a small blind sample of assignments in the new window, labelled by an admin in the existing annotation tool.
 
-## 6. Code changes before stage 1 (not yet made)
+## 6. Stage 0: code changes before stage 1 (done 2026-12-28)
 
-1. Bounded phase B (`backfill --from DATE`): for each channel, set `backfill_through` to the last message before
-   DATE (when it is lower), run phase B up to the seam, rebuild the seam, then move the seam to that point so the next
-   stage runs `--from` an earlier date. No migration: the seam already means "everything after this is assigned".
-   `backfill_complete` becomes true only when a stage starts at the channel's first message.
-2. Optionally, parallel windows for the largest channel: the same mechanism with several windows at once, each
-   seam rebuilt after the window before it finishes.
-3. Coherence audits skip backfilled conversations (or switch to the contiguous presentation; see the audit probe).
-4. Proposed corrections whose conversation a seam rebuild changed are marked obsolete.
-5. The lineage map is applied to Observer keys and review notes when an issue is refreshed.
+1. Bounded phase B, done: `backfill --phases ab --from DATE` sets each channel's phase B cursor to its last
+   message before DATE, assigns up to the seam, rebuilds the seam, then moves the seam down to that point so the
+   next stage (an earlier `--from`) ends where this one began. `backfill_complete` becomes true only when a stage
+   reaches a channel's first message. Phase B without `--from` is refused. No migration.
+2. Parallel windows for the largest channel: not built. Worth it only if stage 1 shows that channel bounding the
+   run.
+3. Coherence audits: switched to the contiguous presentation (approved), which passed the probe's controls, rather
+   than skipping backfilled conversations.
+4. Done: a rebuild that changes a conversation marks the proposals about it obsolete, keeping the previous status
+   and the reason in the row. Migration 008 (`analysis.obsolete_proposals`, the GPU-host role's only way to change a
+   correction's status); until it is deployed the code skips the step.
+5. Done, without renaming keys (review notes stay attached): a draft whose incident's conversation was retired by
+   a rebuild records the successors from lineage and shows them on its review page.
+
+Tested on the scratch database: two stages on a synthetic channel (seam moved, older history untouched, the same
+stage twice is a no-op, the last stage completes the backfill), a proposal made obsolete by the seam rebuild, and a
+draft recording a rebuilt conversation.
 
 ## 7. Decisions needed
 
-- Approve stage 0 (code changes, tests on the scratch database, no new history).
-- Then stage 1 at the nightly budget, or with weekend budgets.
-- Bot host disk: the expansion would bring it to about 94% used. Free space first (old images and build cache are
-  the owner's call) or move Qdrant's storage.
+Kept in [decisions.md](../../decisions.md): deploying migration 008, starting stage 1, and the storage change
+(Timeshift copies the Docker volumes into every daily snapshot; excluding them is the recommendation).

@@ -20,7 +20,9 @@ uv run panoptibot-watchdog         # runs on the GPU host, not the bot host
 uv run panoptibot-analysis check   # GPU host: analysis role privileges, Qdrant, LLM endpoint (env in .env.analysis)
 uv run --extra analysis panoptibot-analysis nightly|backfill|rebuild|audit|serve-embed|stats   # GPU host (spec 2)
 uv run --extra analysis panoptibot-analysis observer build --week 2026-W52 | lore [--classify] | chronicle | atlas   # private drafts
-uv run --extra analysis panoptibot-analysis observer notes --week 2026-W52 --file review-notes-2026-W52.json --who NAME
+uv run --extra analysis panoptibot-analysis notes --file review-notes-2026-W52.json --who NAME   # any review page's file
+uv run --extra analysis panoptibot-analysis observer snapshot --name N | second-opinion --week W | build --variant N --week W
+uv run --extra analysis panoptibot-analysis backfill --budget 3 --phases ab --from 2026-10-01   # a stage; needs approval
 export TEST_DATABASE_URL=postgresql://panoptibot_app:<pw>@127.0.0.1:5432/postgres
 dev/check.sh                       # tests, compile, entry points, build, doc links: run before every commit
 # TEST_DATABASE_URL must point at a dev or scratch Postgres, never the production database

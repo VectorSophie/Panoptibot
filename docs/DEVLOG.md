@@ -523,3 +523,29 @@ The reports ([design, section 7](superpowers/specs/2026-12-27-weekly-observer-de
 Review: each draft's page records marks (verdict, funny, accurate, missed by the screen, notes; right or wrong for
 each screened-out candidate, now shown collapsed), saved as a file and stored with `observer notes` as labels. A
 private index links the drafts and reports, and a copy of the HTML pages is on the bot host for local review.
+
+## 2026-12-28, later: approvals carried out, review made lighter, stage 0
+
+The admins began reviewing the drafts and approved the audit changes and expansion stage 0. Decisions, approvals
+and reviews now live in one record: [decisions.md](decisions.md).
+
+- Baseline: the five drafts are frozen as `baselines/2026-12-27-first-drafts` before anything else changes them.
+  Variants are built beside them (`observer build --variant`), and the privacy refresh covers both.
+- Audit: the 142 split proposals are obsolete, with their previous status and the reason kept in each row; the
+  coherence audit judges each boundary with the 16 messages either side in order and reply links.
+- Stage 0: `backfill --from DATE` runs phase B in bounded stages and moves the seam down after each; phase B without
+  it is refused. A rebuild makes proposals about the conversations it changed obsolete (migration 008, not yet
+  deployed; the code skips it until then). Drafts record where a rebuilt conversation went. Tested on the scratch
+  database.
+- Review: marks for the issue as a whole (captures the week, narrator, humour, too much screening, missing
+  incidents), per section (uninteresting, repetitive, facts right but interpretation wrong), near misses, Lore
+  readings (about thirty expressions first, where the model's reading and the origin evidence disagree), Chronicle
+  events and an Atlas note. Screened-out material is ordered by a second, sampled screening opinion and by
+  judgement-call categories, ten per issue first. Import was checked against a temporary copy of the real drafts
+  with synthetic marks, which was then deleted; no label was stored in the real drafts.
+- The second screening opinion has not run: both GPUs were busy (an admin's job and another user's vLLM).
+- The verifier now checks numbers written as words; on the frozen baseline it flags 6 of 47 passing sections.
+- Recall: `experiments/recall_eval` scores the admins' own queries from a private file. The two queries mentioned in
+  the admins' message did not arrive with it.
+- Storage, investigated without changes: Docker uses about 4 GB; Timeshift snapshots the root filesystem daily,
+  Docker volumes included, and holds 40 GB. Excluding `/var/lib/docker` from it is the recommendation.
