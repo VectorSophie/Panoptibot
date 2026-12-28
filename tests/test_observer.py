@@ -159,6 +159,17 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(stat.S_IMODE(os.stat(root / WEEK / f).st_mode), 0o600, f)
                     self.assertIn("A synthetic week", (root / WEEK / "discord.md").read_text())
 
+                    # review notes from the page are stored as labels; unknown keys are ignored
+                    issue = await OI.notes(conn, root, WEEK, {"week": WEEK, "sections": {
+                        f"conv:{cid}": {"verdict": "keep", "funny": "2", "note": "the saga note"}, "nope": {}},
+                        "screen": {}}, "tester")
+                    self.assertEqual(list(issue["review_notes"][0]["sections"]), [f"conv:{cid}"])
+                    with self.assertRaises(ValueError):
+                        await OI.notes(conn, root, WEEK, {"week": "2020-W01"}, "tester")
+                    self.assertIn(f"{WEEK}/review.html", (root / "index.html").read_text())
+                    self.assertEqual(stat.S_IMODE(os.stat(root / "index.html").st_mode), 0o600)
+                    self.assertIn("save review notes", (root / WEEK / "review.html").read_text())
+
                     # a member deletes a message the incident rests on: the section is withdrawn everywhere
                     await conn.execute("UPDATE messages SET deleted_at = now(), content = NULL, raw = NULL,"
                                        " content_state = 'deleted' WHERE id = %s", (focal[3],))
@@ -170,6 +181,7 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                     stored = (root / WEEK / "issue.json").read_text()
                     self.assertNotIn(f'"id": {focal[3]},', stored)
                     self.assertNotIn("a synthetic saga", stored)
+                    self.assertNotIn("the saga note", stored)                    # notes about it go too
                     with self.assertRaises(ValueError):
                         await OI.approve(conn, root, WEEK, "test")   # still holds the withdrawn section
                     self.assertFalse(re.search(r"approved by", (root / WEEK / "review.html").read_text()))

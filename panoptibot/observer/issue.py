@@ -158,6 +158,9 @@ async def refresh(conn: psycopg.AsyncConnection, root: Path, issue: dict) -> dic
             if s["item"] in withdrawn:
                 s.update(heading="", body="", ok=False, withdrawn=True)
         issue["selected"] = [x for x in issue["selected"] if x["key"] not in withdrawn]
+        for n in issue.get("review_notes", []):        # a note may describe the withdrawn material
+            for part in ("sections", "screen"):
+                n[part] = {k: v for k, v in n.get(part, {}).items() if k not in withdrawn}
         issue["log"].append(f"{_now()} withdrew {len(withdrawn)} items whose evidence left the views")
         if issue["status"] == "approved":
             issue["status"] = "draft"
@@ -166,7 +169,16 @@ async def refresh(conn: psycopg.AsyncConnection, root: Path, issue: dict) -> dic
     png = {p.name: p.read_bytes() for p in d.glob("*.png")}
     _write(d / "review.html", RD.review_html(issue, png))
     _write(d / "discord.md", "\n\n---\n\n".join(RD.discord_messages(issue)))
+    write_index(root)
     return issue
+
+
+def write_index(root: Path) -> None:
+    """One private page linking every draft issue and report under `root` (and the audit probe beside it)."""
+    issues = [load_issue(root, p.name) for p in sorted(root.iterdir()) if (p / "issue.json").exists()]
+    reports = {n: (root / n).exists() for n in ("lore.html", "chronicle.html", "atlas.html")}
+    reports["../audit_probe/cases.html"] = (root.parent / "audit_probe" / "cases.html").exists()
+    _write(root / "index.html", RD.index_html(issues, reports))
 
 
 async def refresh_all(conn: psycopg.AsyncConnection, root: Path) -> int:
@@ -222,6 +234,23 @@ async def edit(conn, root: Path, label: str, key: str, heading: str | None, body
                 s["heading"] = heading
     issue["log"].append(f"{_now()} edited {key} by hand ({len(problems)} check warnings)")
     issue["status"] = "draft"
+    return await refresh(conn, root, issue)
+
+
+async def notes(conn, root: Path, label: str, data: dict, who: str) -> dict:
+    """Store a reviewer's marks from the review page (verdict, funny, accurate, screen missed it, notes; and right or
+    wrong for each screened-out candidate) as labels with the issue. Keys the issue does not have are ignored."""
+    issue = load_issue(root, label)
+    if data.get("week") != label:
+        raise ValueError(f"these notes are for {data.get('week')!r}, not {label}")
+    sections = {s["item"] for s in issue["text"]["sections"]}
+    screened = {c["key"] for c in issue["candidates"] if c["why_not"].startswith("sensitive")}
+    entry = {"by": who, "at": _now(),
+             "sections": {k: v for k, v in (data.get("sections") or {}).items() if k in sections},
+             "screen": {k: v for k, v in (data.get("screen") or {}).items() if k in screened}}
+    issue.setdefault("review_notes", []).append(entry)
+    issue["log"].append(f"{_now()} review notes from {who}: {len(entry['sections'])} sections, "
+                        f"{len(entry['screen'])} screen decisions")
     return await refresh(conn, root, issue)
 
 

@@ -145,7 +145,44 @@ white-space:nowrap}.line{margin:3px 0;padding-left:8px;border-left:2px solid var
 details summary{cursor:pointer;font-size:13px;color:var(--accent)}table.cands{font-size:13px;border-collapse:collapse;
 width:100%}table.cands td,table.cands th{border-top:1px solid var(--rule);padding:4px 6px;text-align:left;
 vertical-align:top}.problems{color:var(--bad);font-size:13px}
+fieldset.review{font:13px -apple-system,'Segoe UI',Roboto,sans-serif;border:1px dashed var(--rule);margin:10px 0;
+padding:6px 10px}fieldset.review textarea{width:100%;min-height:2.4em}code{font-size:12px}
+.savebar{position:sticky;top:0;background:var(--paper);border-bottom:1px solid var(--rule);padding:6px 20px;
+font:13px -apple-system,'Segoe UI',Roboto,sans-serif;z-index:1}
 """
+
+# The reviewer's marks live in the browser (localStorage) until saved as a file, which
+# `panoptibot-analysis observer notes --week W --file F --who NAME` stores with the issue as labels.
+REVIEW_JS = """
+const W=document.body.dataset.week,K='pb-review-'+W;
+function collect(){const o={week:W,sections:{},screen:{}};document.querySelectorAll('fieldset[data-item]').forEach(f=>{
+const r={};f.querySelectorAll('[data-f]').forEach(e=>{const v=e.type=='checkbox'?e.checked:e.type=='radio'?
+(e.checked?e.value:undefined):e.value;if(v!==undefined&&v!==''&&v!==false)r[e.dataset.f]=v});
+if(Object.keys(r).length)o[f.dataset.kind][f.dataset.item]=r});return o}
+function save(){localStorage.setItem(K,JSON.stringify(collect()));const o=collect();document.getElementById('count')
+.textContent=Object.keys(o.sections).length+' sections and '+Object.keys(o.screen).length+' screen decisions marked'}
+function restore(){const o=JSON.parse(localStorage.getItem(K)||'null');if(!o)return;document.querySelectorAll(
+'fieldset[data-item]').forEach(f=>{const r=(o[f.dataset.kind]||{})[f.dataset.item]||{};f.querySelectorAll('[data-f]')
+.forEach(e=>{const v=r[e.dataset.f];if(v===undefined)return;if(e.type=='checkbox')e.checked=v;else if(e.type=='radio')
+e.checked=e.value==v;else e.value=v})})}
+function download(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(collect(),
+null,1)],{type:'application/json'}));a.download='review-notes-'+W+'.json';a.click()}
+document.addEventListener('change',save);document.addEventListener('input',save);restore();save();
+"""
+
+
+def _review_controls(key: str, n: int, week: str) -> str:
+    k = E(key)
+    radios = "".join(f'<label><input type="radio" name="v{n}" data-f="verdict" value="{v}"> {v}</label> '
+                     for v in ("keep", "drop", "edit"))
+    opts = lambda vals: "<option></option>" + "".join(f"<option>{v}</option>" for v in vals)
+    return (f'<fieldset class="review" data-kind="sections" data-item="{k}">{radios}· funny '
+            f'<select data-f="funny">{opts(["0", "1", "2", "3"])}</select> · accurate '
+            f'<select data-f="accurate">{opts(["yes", "no", "unsure"])}</select> · <label><input type="checkbox" '
+            f'data-f="sensitive_missed"> should not be featured (the screen missed it)</label>'
+            f'<textarea data-f="note" placeholder="note (what is wrong, what would be better)"></textarea>'
+            f'<details><summary>commands</summary><code>panoptibot-analysis observer drop|regenerate --week {E(week)} '
+            f'--item {E(repr(key))} --note "..."</code></details></fieldset>')
 
 
 def review_html(issue: dict, png: dict[str, bytes]) -> str:
@@ -165,22 +202,41 @@ def review_html(issue: dict, png: dict[str, bytes]) -> str:
             charts_here += img("terms.png")
         rows.append(f"""<div class="row{' dropped' if s.get('dropped') else ''}"><div>
 <h2>{E(s.get('heading') or '(no heading)')}{badge}</h2><p class="body">{_md(s.get('body') or '')}</p>{charts_here}
-{problems}</div><div class="ev">{_evidence(c, issue)}</div></div>""")
+{problems}{_review_controls(s['item'], len(rows), issue['week'])}</div>
+<div class="ev">{_evidence(c, issue)}</div></div>""")
     left_out = "".join(
         f"<tr><td>{E(c['kind'])}</td><td>{E(str(c['values'].get('title') or c['values'].get('term') or c['key']))}</td>"
         f"<td>{c['score']:.2f}</td><td>{E(c['why_not'])}</td></tr>"
         for c in sorted(issue["candidates"], key=lambda c: -c["score"]) if not c["selected"])
+    screened = [c for c in sorted(issue["candidates"], key=lambda c: c["key"]) if c["why_not"].startswith("sensitive")]
+    screened_html = "".join(
+        f"""<div class="row"><div><div class="meta">{E(c['kind'])} · {E(str(c['values'].get('title') or
+c['values'].get('term') or c['key']))}</div><fieldset class="review" data-kind="screen" data-item="{E(c['key'])}">
+<label><input type="radio" name="s{k}" data-f="screen" value="right"> right to keep out</label>
+<label><input type="radio" name="s{k}" data-f="screen" value="wrong"> wrong: fine to feature</label>
+<textarea data-f="note" placeholder="note"></textarea></fieldset></div>
+<div class="ev"><details><summary>show what the screen saw</summary>{_evidence(c, issue)}</details></div></div>"""
+        for k, c in enumerate(screened))
+    review_log = [f"{n['at']} notes by {n['by']}: {len(n.get('sections', {}))} sections, "
+                  f"{len(n.get('screen', {}))} screen decisions" for n in issue.get("review_notes", [])]
     p = issue["provenance"]
     t = issue["text"]
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Weekly Observer {E(issue['week'])} (private draft)</title>
-<style>{CSS}</style></head><body><header><div class="kicker">The Weekly Observer · {E(issue['week'])} · private draft,
+<style>{CSS}</style></head><body data-week="{E(issue['week'])}"><div class="savebar">Review marks are kept in this
+browser: <span id="count"></span> · <button onclick="download()">save review notes as a file</button> · then
+<code>panoptibot-analysis observer notes --week {E(issue['week'])} --file review-notes-{E(issue['week'])}.json
+--who NAME</code> on the GPU host · <a href="../index.html">index</a></div>
+<header><div class="kicker">The Weekly Observer · {E(issue['week'])} · private draft,
 status: {E(issue['status'])}</div><h1>{E(t.get('headline') or '(no headline)')}</h1>
 <div class="meta">{E(issue['range'])} · {issue['summary']['selected']} items from {issue['summary']['candidates']}
 candidates · {issue['summary']['screened_out']} kept out by the sensitivity screen{' · a quiet week' if issue['summary']['quiet'] else ''}
 · model {E(p['model'])} · prompts {E(p['prompt_sha'])} · code {E(p['code'][:12])}</div></header><main>
 {''.join(rows)}
 {f'<p><em>{E(t["closing"])}</em></p>' if t.get('closing') else ''}
+<h2 style="margin-top:28px">Kept out by the sensitivity screen ({len(screened)})</h2><p class="meta">Each was judged
+not publishable by the local model. Mark whether it was right, so the screen can be measured against you. Collapsed
+because some of it is sensitive by design.</p>{screened_html}
 <h2 style="margin-top:28px">Considered and left out</h2><table class="cands"><tr><th>kind</th><th>what</th><th>score</th>
 <th>why</th></tr>{left_out}</table>
 <h2 style="margin-top:28px">Coverage and method</h2><div class="ev"><p>{E(issue['coverage'])}</p>
@@ -188,8 +244,8 @@ candidates · {issue['summary']['screened_out']} kept out by the sensitivity scr
 earlier issues, diversity, a floor). The sensitivity screen and the entertainment read are model judgements, not
 human review. Every number, quotation and name in a passing section was checked against its item.</p>
 <p>Timings: {E(str(p.get('seconds')))} · LLM usage: {E(str(p.get('usage')))}</p></div>
-<h2 style="margin-top:28px">Review log</h2><div class="ev">{''.join(f"<div>{E(x)}</div>" for x in issue.get('log', [])) or 'none yet'}</div>
-</main></body></html>"""
+<h2 style="margin-top:28px">Review log</h2><div class="ev">{''.join(f"<div>{E(x)}</div>" for x in issue.get('log', []) + review_log) or 'none yet'}</div>
+</main><script>{REVIEW_JS}</script></body></html>"""
 
 
 def _evidence(c: dict, issue: dict) -> str:
@@ -216,3 +272,26 @@ def _evidence(c: dict, issue: dict) -> str:
             f"<table>{vals}{extra}<tr><td>method</td><td>{E(c.get('method', ''))}</td></tr></table>"
             + (f"<details><summary>{len(c.get('lines', []))} lines shown to the models (blue: chosen to quote, "
                f"struck: not to be quoted)</summary>{lines}</details>" if lines else ""))
+
+
+def index_html(issues: list[dict], reports: dict[str, bool]) -> str:
+    """The private review index: every draft issue with its state, and the analytical reports."""
+    rows = "".join(
+        f"<tr><td><a href='{E(i['week'])}/review.html'>{E(i['week'])}</a></td><td>{E(i['text'].get('headline') or '')}"
+        f"</td><td>{E(i['status'])}</td><td>{sum(1 for s in i['text']['sections'] if s.get('ok') and not s.get('dropped'))}"
+        f" of {len(i['text']['sections'])}</td><td>{i['summary']['screened_out']}</td>"
+        f"<td>{len(i.get('review_notes', []))}</td></tr>" for i in issues)
+    about = {"lore.html": "Lore Evolution: the server's expressions, their origins, spread and life",
+             "chronicle.html": "Chronicle: what mattered against what was loud, and the evidence for each",
+             "atlas.html": "Culture Atlas: who talks to whom, normalised by activity, and changes per member",
+             "../audit_probe/cases.html": "Audit probe: representative proposed splits, shown in context"}
+    links = "".join(f"<li><a href='{E(n)}'>{E(about[n])}</a></li>" if ok else f"<li>{E(about[n])} (not built)</li>"
+                    for n, ok in reports.items())
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Panoptibot private review</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><style>{CSS}</style></head><body><header>
+<div class="kicker">Panoptibot · private review index · contains message text: keep on authorized machines</div>
+<h1>Drafts and reports</h1><div class="meta">Nothing here has been posted. Each issue's page has the evidence beside
+every section, review marks you can save as a file, and the commands to drop, regenerate or edit a section.</div>
+</header><main><h2 style="margin-top:20px">The Weekly Observer, private drafts</h2><table class="cands"><tr><th>week</th>
+<th>headline</th><th>status</th><th>sections passing</th><th>kept out by the screen</th><th>review notes</th></tr>
+{rows}</table><h2 style="margin-top:28px">Reports</h2><ul class="meta">{links}</ul></main></body></html>"""

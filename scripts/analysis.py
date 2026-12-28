@@ -13,7 +13,7 @@
   panoptibot-analysis derive --run ID                vectors, subtopics, relations (GPU; started by the runs above)
   panoptibot-analysis observer build --week 2026-W52 [--week ...]
                                                      Weekly Observer private drafts (OBSERVER_DIR, SERVER_TZ)
-  panoptibot-analysis observer drop|regenerate|edit|approve|refresh --week W [--item KEY] [--note TEXT]
+  panoptibot-analysis observer drop|regenerate|edit|notes|approve|refresh --week W [--item KEY] [--note TEXT]
                                                      review a draft; nothing is ever posted
   panoptibot-analysis lore                           Lore Evolution private report (OBSERVER_DIR/lore.html), no model
   panoptibot-analysis chronicle                      Chronicle private report and snapshot (OBSERVER_DIR), no model
@@ -392,6 +392,8 @@ async def observer(url: str, args) -> dict:
             elif args.action == "edit":
                 issue = await OI.edit(conn, root, args.week[0], args.item, args.heading, Path(args.text_file).read_text(),
                                       names)
+            elif args.action == "notes":
+                issue = await OI.notes(conn, root, args.week[0], json.loads(Path(args.file).read_text()), args.who)
             elif args.action == "approve":
                 issue = await OI.approve(conn, root, args.week[0], args.who)
             else:
@@ -420,6 +422,7 @@ async def atlas(url: str) -> dict:
     page, counts = AT.report(h)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     OI._write(root / "atlas.html", page)
+    OI.write_index(root)
     return counts | {"path": str(root / "atlas.html")}
 
 
@@ -457,6 +460,7 @@ async def lore(url: str, classify: bool = False) -> dict:
         OI._write(cache, _json.dumps(known, ensure_ascii=False, indent=1))
     page, counts = lore_report.build(h, known.get(model_name, {}))
     OI._write(root / "lore.html", page)
+    OI.write_index(root)
     return counts | {"model_asked": asked, "path": str(root / "lore.html")}
 
 
@@ -487,6 +491,7 @@ async def chronicle(url: str) -> dict:
     snap = C.snapshot(events, asof, _json.loads(previous[-1].read_text()) if previous else None)
     OI._write(snaps / f"{asof:%Y-%m-%dT%H%M}.json", C.dumps(snap))
     OI._write(root / "chronicle.html", C.report(h, events, snap))
+    OI.write_index(root)
     convs = [e for e in events if e.kind == "conversation"]
     done = [e for e in convs if e.horizon_complete]
     return {"conversations": len(convs), "horizon_complete": len(done),
@@ -534,12 +539,13 @@ def main() -> None:
     d = sub.add_parser("derive")
     d.add_argument("--run", type=int, required=True)
     o = sub.add_parser("observer")
-    o.add_argument("action", choices=("build", "drop", "regenerate", "edit", "approve", "refresh"))
+    o.add_argument("action", choices=("build", "drop", "regenerate", "edit", "notes", "approve", "refresh"))
     o.add_argument("--week", required=True, action="append", help="ISO week, e.g. 2026-W52 (build: repeatable)")
     o.add_argument("--item", help="section key (see the review page)")
     o.add_argument("--note", default="", help="the editor's reason or instruction (kept as feedback)")
     o.add_argument("--heading")
     o.add_argument("--text-file", help="edit: a file with the section's new text")
+    o.add_argument("--file", help="notes: the review notes file saved from the review page")
     o.add_argument("--who", default="an admin")
     sub.add_parser("lore").add_argument("--classify", action="store_true",
                                         help="ask the local model which expressions are known outside the server")
