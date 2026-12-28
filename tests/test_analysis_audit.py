@@ -19,12 +19,27 @@ class BoundaryTest(unittest.TestCase):
         self.assertEqual([(a[0], b[0], len(moving)) for a, b, moving in thirds], [(3, 11, 20), (13, 21, 10)])
 
 
+class ContextTest(unittest.TestCase):
+    def test_window_around_the_cut_with_reply_numbers(self) -> None:
+        from datetime import UTC, datetime, timedelta
+        from panoptibot.analysis.assign import Msg
+        ms = [Msg(i, 1, 10, "ann", datetime(2026, 3, 2, tzinfo=UTC) + timedelta(minutes=i), f"m{i}",
+                  reply_to_id=i - 1 if i == 21 else None) for i in range(1, 41)]
+        a, b = AU.around(ms, 21)
+        self.assertEqual(([m.id for m in a][0], len(a), [m.id for m in b][0], len(b)), (5, 16, 21, 16))
+        shown = json.loads(AU.contiguous(a + b))
+        self.assertEqual(shown[16]["reply_to"], 16)          # message 21 replies to 20, the 16th shown
+        self.assertIn("nothing was posted in between", AU.CONTIGUOUS_PROMPT)
+        self.assertNotIn("not shown", AU.CONTIGUOUS_PROMPT)
+
+
 class TagJudge:
     def __init__(self) -> None:
         self.calls = 0
 
     async def json(self, prompt, schema, *, think, max_tokens, temperature=0.0):
         self.calls += 1
+        self.last = prompt
         a = json.loads(prompt.split("# Excerpt A\n", 1)[1].split("\n\n# Excerpt B", 1)[0])
         b = json.loads(prompt.split("# Excerpt B\n", 1)[1].split("\n\nReturn JSON", 1)[0])
         tags = lambda xs: {x["message"].split(":")[0] for x in xs}  # noqa: E731
@@ -41,8 +56,10 @@ class AuditDbTest(PipelineFixture):
         run_id, _, _ = await self.run_stream(TagModel(merge_all=True))
         before = await self.groups()
         with mock.patch.object(AU, "AUDIT_MIN", 12):
-            stats = await AU.audit(self.conn, TagJudge(), "fake-judge", run_id)
+            judge = TagJudge()
+            stats = await AU.audit(self.conn, judge, "fake-judge", run_id)
             self.assertEqual((stats["audit_over_merged"], stats["proposals_split"]), (1, 2))
+            self.assertIn("nothing was posted in between", judge.last)       # coherence is judged in context
             self.assertEqual(await self.groups(), before)                   # proposals only
             self.assertEqual(await AU.due_coherence(self.conn), [])         # not again while proposals are open
             cards, total = await C.pending(self.admin)

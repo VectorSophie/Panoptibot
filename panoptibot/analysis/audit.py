@@ -3,7 +3,10 @@ graph with the spike's coherence-judge protocol and prompt (experiments/disentan
 
 - coherence: conversations of AUDIT_MIN or more messages that are new or have grown by a quarter since their last
   audit (or since an admin marked them checked). The boundaries between consecutive coarse subtopics (or time
-  thirds) are judged; a "separate" boundary makes the conversation `over_merged` and proposes a split;
+  thirds) are judged; a "separate" boundary makes the conversation `over_merged` and proposes a split. The judge
+  sees the WINDOW messages before and from each boundary in order, with reply links (2026-12-28): shown only the
+  two subtopics with the messages between them hidden, it called 235 of 397 boundaries separate, and 20 in context,
+  where both presentations pass the controls (experiments/audit_probe);
 - fragments: same-channel `continues` relations whose gap is under FRAGMENT_GAP. If the judge sees one continuing
   exchange, it proposes a merge.
 
@@ -46,14 +49,21 @@ Decide whether the two excerpts belong to ONE conversation (the same exchange co
 {b}
 
 Return JSON: {{"same_conversation": true/false, "relation": "continuation" | "subtopic_shift" | "separate", "reason": "one short sentence"}}"""
+CONTIGUOUS_PROMPT = PROMPT.replace(
+    "Excerpt B comes later than excerpt A; other unrelated messages may have been posted in between and are not "
+    "shown.",
+    "Excerpt B follows excerpt A directly: nothing was posted in between. Each message has a number; reply_to "
+    "gives the number of the message it explicitly replies to, when it is shown.")
+WINDOW = 16
 SCHEMA = {"type": "object", "properties": {"same_conversation": {"type": "boolean"},
                                            "relation": {"type": "string", "enum": ["continuation", "subtopic_shift", "separate"]},
                                            "reason": {"type": "string"}}, "required": ["same_conversation", "relation", "reason"]}
-PROMPT_SHA = hashlib.sha256((PROMPT + json.dumps(SCHEMA)).encode()).hexdigest()[:16]
+PROMPT_SHA = hashlib.sha256((PROMPT + CONTIGUOUS_PROMPT + json.dumps(SCHEMA)).encode()).hexdigest()[:16]
 
 
 def config(model: str) -> dict[str, Any]:
     return {"audit": {"model": model, "thinking": False, "prompt_sha": PROMPT_SHA, "min_size": AUDIT_MIN,
+                      "coherence_presentation": "contiguous", "window": WINDOW,
                       "growth": GROWTH, "segment": SEG, "fragment_gap_hours": FRAGMENT_GAP.total_seconds() / 3600}}
 
 
@@ -61,6 +71,21 @@ def excerpt(ms: list[Msg]) -> str:
     return json.dumps([{"timestamp": m.at.strftime("%Y-%m-%dT%H:%M:%S"), "speaker": m.author_name,
                         "message": (m.text or ("[attachment]" if m.has_media else ""))[:MESSAGE_MAX]} for m in ms],
                       ensure_ascii=False, indent=1)
+
+
+def contiguous(ms: list[Msg]) -> str:
+    """Messages in order, numbered, with reply links by number (to messages shown)."""
+    num = {m.id: k for k, m in enumerate(ms, 1)}
+    return json.dumps([{"n": num[m.id], "timestamp": m.at.strftime("%Y-%m-%dT%H:%M:%S"), "speaker": m.author_name,
+                        "reply_to": num.get(m.reply_to_id),
+                        "message": (m.text or ("[attachment]" if m.has_media else ""))[:MESSAGE_MAX]} for m in ms],
+                      ensure_ascii=False, indent=1)
+
+
+def around(ms: list[Msg], cut: int) -> tuple[list[Msg], list[Msg]]:
+    """The WINDOW messages of the conversation before message `cut` and the WINDOW from it."""
+    k = next(i for i, m in enumerate(ms) if m.id == cut)
+    return ms[max(0, k - WINDOW):k], ms[k:k + WINDOW]
 
 
 def boundaries(ids: list[int], groups: list[list[int]]) -> list[tuple[list[int], list[int], list[int]]]:
@@ -78,9 +103,11 @@ def boundaries(ids: list[int], groups: list[list[int]]) -> list[tuple[list[int],
     return out
 
 
-async def _ask(model: JsonModel, a: list[Msg], b: list[Msg]) -> dict | None:
+async def _ask(model: JsonModel, a: list[Msg], b: list[Msg], in_context: bool = False) -> dict | None:
+    prompt = (CONTIGUOUS_PROMPT.format(a=contiguous(a), b=contiguous(b)) if in_context
+              else PROMPT.format(a=excerpt(a), b=excerpt(b)))
     for _ in range(3):
-        out = await model.json(PROMPT.format(a=excerpt(a), b=excerpt(b)), SCHEMA, think=False, max_tokens=400)
+        out = await model.json(prompt, SCHEMA, think=False, max_tokens=400)
         if isinstance(out, dict) and isinstance(out.get("same_conversation"), bool) \
                 and out.get("relation") in ("continuation", "subtopic_shift", "separate"):
             return out
@@ -128,7 +155,7 @@ async def audit_coherence(conn: psycopg.AsyncConnection, model: JsonModel, model
         " JOIN analysis.subtopic_members sm ON sm.subtopic_id = s.id WHERE s.conversation_id = %s AND s.level = 0"
         " GROUP BY s.id", (conv,))).fetchall()]
     bounds = boundaries([m.id for m in ms], [[i for i in g if i in by_id] for g in groups])
-    answers = await asyncio.gather(*(_ask(model, [by_id[i] for i in a], [by_id[i] for i in b]) for a, b, _ in bounds))
+    answers = await asyncio.gather(*(_ask(model, *around(ms, b[0]), in_context=True) for _, b, _ in bounds))
     separate = [(bd, out) for bd, out in zip(bounds, answers) if out and out["relation"] == "separate"]
     verdict = "over_merged" if separate else "unclear" if None in answers else "coherent"
     first = separate[0][1] if separate else next((o for o in answers if o), None)
