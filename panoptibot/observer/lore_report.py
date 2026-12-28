@@ -69,7 +69,8 @@ def build(h: F.History, known: dict[str, str] | None = None) -> tuple[str, dict]
     tz: ZoneInfo = h.tz
     known = known or {}
     counts, lives, names = qualifying(h)
-    shown = lives[:SHOWN]
+    shown = lives[:SHOWN]          # and the strongest the model does not recognise, the likeliest to be ours
+    shown += [l for l in lives[SHOWN:] if known.get(l.term) == "unknown_to_me"][:SHOWN // 2]
     wanted = {l.term for l in lives}
     uses: dict[str, list] = defaultdict(list)
     for m in h.msgs:
@@ -112,7 +113,7 @@ def build(h: F.History, known: dict[str, str] | None = None) -> tuple[str, dict]
         ae, pe, au, pu = expo[l.term]
         o = origins[l.term]
         series = L.series(counts, l.term)
-        rows.append(f"""<div class="row"><div><h2>{E(l.term)} <span class="badge">{l.status}</span></h2>
+        rows.append(f"""<div class="row" data-known="{E(known.get(l.term, 'not_asked'))}"><div><h2>{E(l.term)} <span class="badge">{l.status}</span></h2>
 {spark(series, mark={l.peak_period})}
 <div class="meta">first observed {counts.periods[l.first_period]:%d %b %Y} · peak week of
 {counts.periods[l.peak_period]:%d %b %Y} ({l.peak_uses} uses) · {l.total} uses by {l.people} people in
@@ -140,9 +141,10 @@ def build(h: F.History, known: dict[str, str] | None = None) -> tuple[str, dict]
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Lore Evolution (private)</title>
 <style>{CSS}</style></head><body><header><div class="kicker">Panoptibot · Lore Evolution · private report</div>
 <h1>The server's own words, {counts.periods[0]:%b %Y} to {counts.periods[-1]:%b %Y}</h1>
-<div class="meta">{len(lives)} expressions are distinctly this server's (specificity at least {MIN_SPECIFICITY}),
-used at least {MIN_TOTAL} times by at least {MIN_PEOPLE} people; the {len(shown)} with the most cultural weight
-(uses, people, lifespan, specificity) are shown. Status now: {', '.join(f'{n} {s}' for s, n in status.most_common())}.
+<div class="meta">{len(lives)} expressions are used far more here than in general (specificity at least
+{MIN_SPECIFICITY}), at least {MIN_TOTAL} times by at least {MIN_PEOPLE} people; shown are the {min(SHOWN, len(lives))}
+with the most cultural weight (uses, people, lifespan, specificity) and then the strongest {len(shown) - min(SHOWN, len(lives))}
+the local model does not recognise. Status now: {', '.join(f'{n} {s}' for s, n in status.most_common())}.
 "First observed" is the earliest visible use, not necessarily the origin.</div>
 <div class="meta">Ours or everyone's? Specificity compares the server's rate with wordfreq, whose data predates 2022,
 so recent internet vocabulary, names of new games and shows, and elongated spellings can all look like the server's
@@ -157,7 +159,10 @@ per 100 person-weeks; those who had not, at {rate(pooled[2], pooled[3]):.2f} ({r
 with expressions spreading inside the server, but it is observational: members active where an expression
 circulates are also more engaged there.</div>
 </header><main><h2 style="margin-top:20px">Where the expressions come from</h2><table class="cands">{kinds_html}
-</table>{''.join(rows)}
+</table><p class="meta">Show the {len(shown)} highest-weighted by the local model's reading:
+<select onchange="for(const r of document.querySelectorAll('[data-known]'))r.style.display=!this.value||r.dataset.known===this.value?'':'none'">
+<option value="">all</option>{''.join(f'<option value="{k}">{k.replace("_", " ")}</option>' for k in KINDS + ["not_asked"])}
+</select></p>{''.join(rows)}
 <div class="row"><div><h2>New expressions per month</h2><p class="meta">By the month each was first observed (only
 expressions that later met the thresholds).</p><table class="cands">{births_html}</table></div>
 <div class="ev"><h2>Whose uses came just before others' first uses</h2><p class="meta">How often someone was the
