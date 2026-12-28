@@ -8,6 +8,10 @@ Two measures per conversation of the graph, both as of a date and using only evi
   expressions first observed inside it, weighted by how widely they were adopted afterwards.
 A sleeper has much more significance than prominence: the short exchange that started a running joke.
 
+Significance counts only evidence within HORIZON of a conversation's last message, so an old conversation does not
+outscore a recent one merely by having been observed for longer. Conversations whose horizon has not yet passed are
+marked incomplete and left out of sleepers and of the correlation.
+
 Lore births extend the Chronicle over the whole history (the graph covers only recent weeks): each distinctly
 server expression's first observed use is an event, weighted by its later life.
 
@@ -20,7 +24,7 @@ import json
 import math
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import psycopg
 
@@ -29,6 +33,7 @@ from panoptibot.observer import lore as L
 
 RELATION_WEIGHT = {"continues": 1.0, "references": 1.5, "recurring_topic": 0.5}
 UNCOMMON = 10 ** (3 - 9)        # general frequency below Zipf 3: a word the server could plausibly have coined
+HORIZON = timedelta(days=14)    # inside the relation window (30 days), so every kind of evidence can occur in it
 
 
 @dataclass
@@ -44,17 +49,19 @@ class Event:
     evidence: dict = field(default_factory=dict)
 
     sleeper: bool = False
+    horizon_complete: bool = True     # HORIZON has passed since its last message, as of the snapshot
 
 
 def mark_sleepers(events: list[Event]) -> None:
     """Quiet at the time (prominence at most 0.5) and in the top tenth of significance among conversations with any
-    later evidence. Relative, so the bar rises as the history and its evidence grow."""
-    sig = sorted(e.significance for e in events if e.kind == "conversation" and e.significance > 0)
+    later evidence and a complete horizon. Relative, so the bar rises as the history and its evidence grow."""
+    eligible = [e for e in events if e.kind == "conversation" and e.horizon_complete]
+    sig = sorted(e.significance for e in eligible if e.significance > 0)
     if not sig:
         return
     bar = sig[int(0.9 * (len(sig) - 1))]
-    for e in events:
-        e.sleeper = e.kind == "conversation" and e.prominence <= 0.5 and e.significance >= bar > 0
+    for e in eligible:
+        e.sleeper = e.prominence <= 0.5 and e.significance >= bar > 0
 
 
 async def conversations(conn: psycopg.AsyncConnection, h: F.History, counts: L.Counts, asof: datetime) -> list[Event]:
@@ -71,25 +78,29 @@ async def conversations(conn: psycopg.AsyncConnection, h: F.History, counts: L.C
     for ms in members.values():
         ms.sort(key=lambda m: m.at)
     start = {cid: ms[0].at for cid, ms in members.items() if ms}
+    until = {cid: min(ms[-1].at + HORIZON, asof) for cid, ms in members.items() if ms}   # evidence counted before this
 
     later_refs: dict[int, list] = defaultdict(list)
-    for a, b, kind in await (await conn.execute(
-            "SELECT a_id, b_id, kind FROM analysis.relations WHERE kind IN ('continues', 'references', 'recurring_topic')")
-                             ).fetchall():
-        if a in start and b in start and start[b] < asof:
+    for a, b, kind, ev in await (await conn.execute(
+            "SELECT a_id, b_id, kind, evidence FROM analysis.relations"
+            " WHERE kind IN ('continues', 'references', 'recurring_topic')")).fetchall():
+        if a in start and b in start:
             early, late = (a, b) if start[a] <= start[b] else (b, a)
-            later_refs[early].append((kind, late))
+            if start[late] < until[early]:
+                cited = {"confidence": ev.get("confidence"), "cited_early": ev.get("evidence_a" if early == a else "evidence_b", []),
+                         "cited_late": ev.get("evidence_b" if early == a else "evidence_a", [])}
+                later_refs[early].append((kind, late, cited))
     of = {m.id: cid for cid, ms in members.items() for m in ms}
     replies_in: dict[int, list] = defaultdict(list)
     for cid, ms in members.items():
         for m in ms:
             parent = of.get(m.reply_to) if m.reply_to else None
-            if parent is not None and parent != cid and start.get(parent, asof) < start[cid]:
+            if parent is not None and parent != cid and start.get(parent, asof) < start[cid] and m.at < until[parent]:
                 replies_in[parent].append(m.id)
     born: dict[int, list] = defaultdict(list)
     candidates = {t: of[mid] for t, (at, _, mid) in counts.first.items()
                   if mid in of and at < asof and L.rarity(t) < UNCOMMON}
-    later: dict[str, list[tuple[int, int]]] = defaultdict(list)     # uses outside the birth conversation, before asof
+    later: dict[str, list[tuple[int, int]]] = defaultdict(list)     # uses outside the birth conversation, in its horizon
     names = frozenset(p.lower() for n in h.names.values() for p in n.split() if len(p) >= 3)
     first_at = min((start[c] for c in set(candidates.values())), default=asof)
     for m in h.msgs:
@@ -98,7 +109,7 @@ async def conversations(conn: psycopg.AsyncConnection, h: F.History, counts: L.C
         if m.at >= asof:
             break
         for t in set(L.terms(m.text, names)) & candidates.keys():
-            if of.get(m.id) != candidates[t]:
+            if of.get(m.id) != candidates[t] and m.at < until[candidates[t]]:
                 later[t].append((m.id, m.author))
     for t, cid in candidates.items():
         people = {a for _, a in later.get(t, [])}
@@ -123,15 +134,16 @@ async def conversations(conn: psycopg.AsyncConnection, h: F.History, counts: L.C
     for cid, ms in members.items():
         refs = later_refs.get(cid, [])
         lore_born = born.get(cid, [])
-        sig = (sum(RELATION_WEIGHT[k] for k, _ in refs) + 0.5 * len(replies_in.get(cid, []))
+        sig = (sum(RELATION_WEIGHT[k] for k, _, _ in refs) + 0.5 * len(replies_in.get(cid, []))
                + sum(math.log10(1 + uses) * people / 3 for _, uses, people in lore_born))
         out.append(Event(f"conv:{cid}", "conversation", ms[0].at, titles.get(cid), h.channel_name(ms[0].channel),
                          sorted({m.author for m in ms}), round(prominence[cid], 3), round(math.log1p(sig), 3),
-                         {"later_relations": [{"kind": k, "conversation": c} for k, c in refs],
+                         {"later_relations": [{"kind": k, "conversation": c, **cited} for k, c, cited in refs],
                           "replies_in_from_later": replies_in.get(cid, [])[:20],
                           "lore_first_observed_here": [{"term": t, "uses_since": n, "people": p}   # outside it, before asof
                                                        for t, n, p in lore_born],
-                          "messages": len(ms), "features": feats[cid]}))
+                          "messages": len(ms), "features": feats[cid]},
+                         horizon_complete=ms[-1].at + HORIZON <= asof))
     return out
 
 
@@ -197,7 +209,35 @@ def report(h: F.History, events: list[Event], snap: dict) -> str:
     convs = [e for e in events if e.kind == "conversation"]
     births = sorted((e for e in events if e.kind == "lore_birth"), key=lambda e: e.at)
     titles = {e.key: e.title or "untitled" for e in convs}
-    rho = spearman([e.prominence for e in convs], [e.significance for e in convs])
+    complete = [e for e in convs if e.horizon_complete]
+    rho = spearman([e.prominence for e in complete], [e.significance for e in complete])
+
+    def line(mid: int) -> str:
+        m = h.by_id.get(mid)
+        if m is None:
+            return "<div class='m'>(no longer visible)</div>"
+        return (f"<div class='m'><small>{m.at.astimezone(h.tz):%d %b %H:%M}</small> <b>{E(h.names.get(m.author, '?'))}</b>: "
+                f"{E((m.text or '[attachment]')[:300])}</div>")
+
+    def evidence(e: Event) -> str:
+        """Everything behind a sleeper's score, message by message, so a reader can judge whether it holds."""
+        ev, parts = e.evidence, []
+        for r in ev["later_relations"]:
+            parts.append(f"<h3>{E(r['kind'])} (confidence {E(str(r.get('confidence')))}) from: "
+                         f"{E(titles.get('conv:' + str(r['conversation']), 'untitled'))}</h3><div>cited here:</div>"
+                         + "".join(map(line, r.get("cited_early", []))) + "<div>cited in the later one:</div>"
+                         + "".join(map(line, r.get("cited_late", []))))
+        for mid in ev["replies_in_from_later"]:
+            m = h.by_id.get(mid)
+            parts.append("<h3>explicit reply from a later conversation</h3>" + line(mid)
+                         + (f"<div>replying to:</div>{line(m.reply_to)}" if m and m.reply_to else ""))
+        for x in ev["lore_first_observed_here"]:
+            parts.append(f"<h3>first observed here: {E(x['term'])}, then {x['uses_since']} uses by {x['people']} "
+                         "people within the horizon</h3>")
+        return (f"<div class='row'><div><h2>{E(e.title or 'untitled')}</h2><div class='meta'>"
+                f"{e.at.astimezone(h.tz):%a %d %b %Y %H:%M} · {E(e.channel)} · {ev['messages']} messages · prominence "
+                f"{e.prominence:.2f} · significance {e.significance:.2f}</div></div><div class='ev'>{''.join(parts)}"
+                "</div></div>")
 
     def card(e: Event) -> str:
         ev = e.evidence
@@ -228,9 +268,12 @@ def report(h: F.History, events: list[Event], snap: dict) -> str:
 <h1>What mattered, and what was merely loud</h1><div class="meta">{len(convs)} conversations of the graph and
 {len(births)} expression births over the whole history. Prominence is a conversation's size, people, reactions and
 laughter as a percentile within its week; significance is what came after (later conversations relating back,
-replies from later conversations, expressions first observed in it and their later adoption), using only evidence
-up to the snapshot date. Spearman correlation between the two: {rho:.2f}. Sleepers: {sum(e.sleeper for e in convs)}.
-The graph covers recent weeks only, so conversation significance is young and will grow.</div></header><main>
+replies from later conversations, expressions first observed in it and their later adoption), counting only
+evidence within {HORIZON.days} days of its last message and before the snapshot date. {len(complete)} conversations
+have a complete {HORIZON.days}-day horizon; the rest are shown but not ranked as sleepers. Spearman correlation
+between the two, complete horizons only: {rho:.2f}. Sleepers: {sum(e.sleeper for e in convs)}. The graph covers
+recent weeks only.</div></header><main>
+<h2 style="margin-top:20px">Sleepers: the evidence behind each</h2>{''.join(evidence(e) for e in convs if e.sleeper) or '<p>None.</p>'}
 <h2 style="margin-top:20px">In hindsight</h2>{''.join(card(e) for e in hindsight) or '<p>No conversation has later evidence yet.</p>'}
 <h2 style="margin-top:28px">Loud at the time</h2>{''.join(card(e) for e in loud)}
 <h2 style="margin-top:28px">Expression births, whole history</h2><table class="cands"><tr><th>first observed</th>

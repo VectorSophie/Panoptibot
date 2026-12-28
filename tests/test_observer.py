@@ -194,7 +194,8 @@ class ChronicleTest(unittest.IsolatedAsyncioTestCase):
                 t0 = datetime(2026, 3, 2, tzinfo=UTC)
                 plan = [(1, 0, "the zorbo begins"), (2, 0, "zorbo indeed"), (3, 0, "what is a zorbo"),
                         (4, 0, "fine weather"), (5, 0, "very fine"),                         # a second, plain one
-                        (6, 14, "remember the zorbo"), (7, 14, "zorbo forever"), (8, 14, "zorbo zorbo")]
+                        (6, 10, "remember the zorbo"), (7, 10, "zorbo forever"), (8, 10, "zorbo zorbo"),
+                        (9, 20, "zorbo again"), (10, 20, "yes zorbo")]                    # after the horizon
                 for mid, day, text in plan:
                     await conn.execute(
                         "INSERT INTO messages (id, channel_id, author_id, created_at, content, content_state, source,"
@@ -218,6 +219,9 @@ class ChronicleTest(unittest.IsolatedAsyncioTestCase):
             first = later[f"conv:{convs[0]}"]
             self.assertEqual([r["kind"] for r in first.evidence["later_relations"]], ["references"])
             self.assertEqual(first.evidence["replies_in_from_later"], [6])
+            self.assertTrue(first.horizon_complete)
+            self.assertFalse(before[f"conv:{convs[0]}"].horizon_complete)
+            self.assertEqual(first.evidence["lore_first_observed_here"][0]["uses_since"], 3)   # day 20 is past it
             self.assertGreater(first.significance, later[f"conv:{convs[1]}"].significance)
             self.assertEqual(before[f"conv:{convs[0]}"].significance, 0.0)      # nothing later existed yet
             self.assertNotIn(f"conv:{convs[2]}", before)
