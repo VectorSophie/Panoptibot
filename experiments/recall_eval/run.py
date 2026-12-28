@@ -8,6 +8,7 @@ recall it: a paraphrased gist (checked for copied 4-word sequences), a half-reme
 Synthetic queries are a proxy: they say which system finds the right conversation more often, not whether real
 questions are answered. Real admin questions are the next step. Prints metrics only.
 
+`real` scores the admins' own queries (private real_queries.json; see the README).
 Env: ANALYSIS_ENV_FILE (the GPU host's .env.analysis), RECALL_EVAL_DIR (private output directory).
 """
 from __future__ import annotations
@@ -173,9 +174,29 @@ def rrf(*rankings: list[int]) -> list[int]:
     return [c for c, _ in s.most_common()]
 
 
-async def score() -> dict:
+def wanted_ids(xs: list) -> list[int]:
+    """Message ids from ids or Discord jump links (the last number in the link is the message)."""
+    out = []
+    for x in xs:
+        m = re.findall(r"\d+", str(x))
+        if m:
+            out.append(int(m[-1]))
+    return out
+
+
+async def score(real: bool = False) -> dict:
+    """Every system on every query. real: the admins' own queries from real_queries.json instead of the synthetic
+    set, each [{"query", "asked": "YYYY-MM-DD", "wanted": [message ids or jump links], "observed": what /recall
+    showed, "verdict": "found" | "partly" | "missed"}]; a query counts as found by a system when any conversation
+    holding a wanted message is ranked."""
     tz = ZoneInfo(env("SERVER_TZ", "UTC"))
-    q = json.loads(private("queries.json").read_text())
+    if real:
+        reals = json.loads(private("real_queries.json").read_text())
+        q = {"made": max(r["asked"] for r in reals), "items": [
+            {"conversation": None, "wanted": wanted_ids(r["wanted"]), "bucket": "real", "gist_leaks": False,
+             "queries": {"real": r["query"]}, "asked": r["asked"], "verdict": r.get("verdict")} for r in reals]}
+    else:
+        q = json.loads(private("queries.json").read_text())
     today = q["made"]
     url, token = env("EMBED_LOCAL_URL", "http://127.0.0.1:8460"), env("EMBED_TOKEN")
     async with await psycopg.AsyncConnection.connect(env("ANALYSIS_DATABASE_URL")) as conn, \
@@ -197,6 +218,7 @@ async def score() -> dict:
         cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
         results = []
         for it in q["items"]:
+            targets = {conv_of[m] for m in it.get("wanted", []) if m in conv_of} if real else {it["conversation"]}
             for kind, query in it["queries"].items():
                 vec = await retried(R.embed_query, url, token, query)
                 dense_hits = await retried(R.search, env("QDRANT_URL"), env("QDRANT_API_KEY"), vec, None, None, None)
@@ -221,17 +243,23 @@ async def score() -> dict:
                     return keep or ranking
                 filtered = constrained(hybrid)
                 dense_filtered = constrained(dense)
-                parsed = rule_parse(query, sorted(names.values()), datetime.fromisoformat(today).replace(tzinfo=tz))
+                asked = it.get("asked", today)
+                parsed = rule_parse(query, sorted(names.values()), datetime.fromisoformat(asked).replace(tzinfo=tz))
                 dense_rules = constrained(dense)
-                ranks = {name: (r.index(it["conversation"]) + 1 if it["conversation"] in r else None)
+                first = lambda r: next((k + 1 for k, c in enumerate(r) if c in targets), None)   # noqa: E731
+                ranks = {name: first(r)
                          for name, r in (("dense", dense), ("dense_top3", dense3), ("bm25", lex), ("hybrid", hybrid),
                                          ("hybrid_filtered", filtered), ("dense_filtered", dense_filtered),
                                          ("dense_rules", dense_rules))}
                 results.append({"conversation": it["conversation"], "bucket": it["bucket"], "kind": kind,
-                                "leak": kind == "gist" and it["gist_leaks"], "ranks": ranks})
+                                "leak": kind == "gist" and it["gist_leaks"], "ranks": ranks,
+                                "targets_in_graph": len(targets), "verdict": it.get("verdict")})
         save("parsed.json", cache)
-        save("results.json", {"made": datetime.now(UTC).isoformat(), "results": results,
-                              "usage": llm.usage.as_dict()})
+        save("real_results.json" if real else "results.json", {"made": datetime.now(UTC).isoformat(),
+                                                              "results": results, "usage": llm.usage.as_dict()})
+    if real:     # few queries: per query ranks, no text
+        return {f"real[{k}]": {"verdict": r["verdict"], "in_graph": r["targets_in_graph"], **r["ranks"]}
+                for k, r in enumerate(results)}
     return metrics(results)
 
 
@@ -290,6 +318,7 @@ def check() -> None:
     assert got == {"people": ["ann", "bennett"], "after": "2026-12-01", "before": "2026-12-14"}, got
     got = rule_parse("benn ranting a couple of weeks ago", ["ann", "bennett", "cyd"], today)
     assert got == {"people": ["bennett"], "after": "2026-12-02", "before": "2026-12-23"}, got   # 2 weeks, plus or minus 1.5
+    assert wanted_ids(["https://discord.com/channels/1/2/345", 678]) == [345, 678]
     print("ok")
 
 
@@ -300,8 +329,8 @@ def main() -> None:
         check()
     elif cmd == "queries":
         print(json.dumps(asyncio.run(make_queries())))
-    elif cmd == "score":
-        for k, v in asyncio.run(score()).items():
+    elif cmd in ("score", "real"):
+        for k, v in asyncio.run(score(real=cmd == "real")).items():
             print(k, json.dumps(v))
     else:
         sys.exit(__doc__)

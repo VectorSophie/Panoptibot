@@ -8,6 +8,7 @@ reverse).
 cd <checkout> && ANALYSIS_ENV_FILE=.env.analysis RECALL_EVAL_DIR=<private dir> \
   .venv/bin/python experiments/recall_eval/run.py queries   # local LLM writes the queries
   .venv/bin/python experiments/recall_eval/run.py score     # every system on every query
+  .venv/bin/python experiments/recall_eval/run.py real      # every system on the admins' own queries
 ```
 
 - Items: 120 titled conversations, 40 from each of three size bands (10 to 29, 30 to 99, 100 or more messages),
@@ -44,3 +45,17 @@ temperature 0.4, seed 20261227. Qwen3-Embedding-4B rev 5cf2132a served the embed
 - dense with rule-parsed filters (`recall.hints`, now in production code): 0.658, 0.958, 0.542, 0.719. MRR 0.640.
 
 One scoring run was lost to a dropped tailnet connection, and the calls are now retried.
+
+## Real queries (2026-12-28)
+
+The admins' own questions are the evaluation synthetic queries cannot replace. Each goes into the private
+`real_queries.json` in `RECALL_EVAL_DIR` (never the repository):
+
+```json
+[{"query": "what the admin typed", "asked": "2026-12-28", "wanted": ["<jump link or message id>"],
+  "observed": "what /recall showed, in a few words", "verdict": "found | partly | missed"}]
+```
+
+`run.py real` ranks every system on them as of the date asked and prints, per query, the admin's verdict, how many
+of the wanted messages are in the conversation graph (a miss outside the graph is a coverage problem, not a
+retrieval one) and each system's rank. With a handful of queries these are cases to learn from, not metrics.
