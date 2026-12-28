@@ -59,3 +59,30 @@ The admins' own questions are the evaluation synthetic queries cannot replace. E
 `run.py real` ranks every system on them as of the date asked and prints, per query, the admin's verdict, how many
 of the wanted messages are in the conversation graph (a miss outside the graph is a coverage problem, not a
 retrieval one) and each system's rank. With a handful of queries these are cases to learn from, not metrics.
+
+## Why "[removed]" missed (2026-12-28)
+
+`representations.py trace` on the two real queries, with production's vectors:
+
+- Query A ("[removed]") found both incidents: their linked messages rank 1 and 2 among all messages.
+- Query B, a paraphrase of A with no shared wording, missed both. Both conversations were in production's 100-hit
+  candidate pool, at conversation ranks 15 and 16. Message similarities: 0.539 at rank 1, 0.521 at rank 4, 0.492 for
+  the incidents' best messages (median 0.294). The "[removed]" message itself ranks about 8,000th: the embedder does
+  not connect the slang with its meaning. The failure is ranking among close candidates, not candidate recall.
+
+Pooled retrieval units built from the same message vectors (mean-pooled, CPU only) do not help:
+
+| unit | all r@4 | gist | fragment | who and when | query B ranks |
+|---|---|---|---|---|---|
+| message (production) | 0.672 | 0.658 | 0.983 | 0.375 | 15, 16 |
+| window of 8 | 0.517 | 0.475 | 0.733 | 0.342 | 12, 29 |
+| reply passage | 0.469 | 0.492 | 0.600 | 0.317 | 18, 22 |
+| level-1 subtopic | 0.519 | 0.533 | 0.692 | 0.333 | 17, 38 |
+| conversation | 0.297 | 0.292 | 0.350 | 0.250 | 15, 150 |
+| hierarchical (best of message, window, subtopic) | 0.658 | 0.600 | 0.975 | 0.400 | 23, 28 |
+
+Averaging vectors dilutes the one message that matches. Embedding a window's text is different (the model reads the
+messages together) and needs the GPU; it is not measured yet. The next comparison is `rerank.py`: the local model
+reads production's top 20 candidates (title and the passages around their best hits) and judges each against the
+query, on the real queries, a stratified 120-query subset of the benchmark (regressions) and 60 synthetic
+event-level queries ("something that happened"). It waits for a free GPU.

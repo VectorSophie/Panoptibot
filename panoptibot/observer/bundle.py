@@ -69,6 +69,10 @@ def build(root: Path) -> str:
     """The document, from the pages rendered under `root` (OBSERVER_DIR) and the audit probe beside it."""
     weeks = sorted(p.name for p in root.iterdir() if (p / "review.html").exists() and (p / "issue.json").exists())
     entries = [(f"w-{w}", f"{w}", root / w / "review.html", "Weekly Observer drafts") for w in weeks]
+    variants = root / "variants"                       # read-only, for comparison with the drafts
+    for v in sorted(p for p in variants.iterdir() if p.is_dir()) if variants.is_dir() else []:
+        entries += [(f"v-{v.name}-{w.name}", f"{v.name} {w.name}", w / "review.html", "Variants (read-only)")
+                    for w in sorted(v.iterdir()) if (w / "review.html").exists()]
     entries += [(f"r-{n}", label, root / f"{n}.html", "Reports") for n, label in
                 (("lore", "Lore Evolution"), ("chronicle", "Chronicle"), ("atlas", "Culture Atlas"))]
     entries += [("a-audit", "Audit probe cases", root.parent / "audit_probe" / "cases.html", "Audit")]
