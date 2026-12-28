@@ -103,7 +103,8 @@ async def build(conn: psycopg.AsyncConnection, model, label: str, tz: ZoneInfo, 
     items += [W.item_for_prompt(c.as_dict()) for c in sorted(
         (c for c in cands if c.selected and c.key not in LEDGER_KEYS), key=lambda c: -c.score)]
     earlier = [i["text"]["sections"][0]["body"][:200] for i in past if i["text"].get("sections")]
-    text = await W.write(model, label, items, earlier, sorted(h.names.values()))
+    text = await W.write(model, label, items, earlier, sorted(h.names.values()),
+                         [i["text"].get("headline", "") for i in past if i["text"].get("headline")])
     timings["write"] = round(time.monotonic() - t0, 1)
 
     lore_keys = [c.key for c in cands if c.selected and c.kind.startswith("lore")]

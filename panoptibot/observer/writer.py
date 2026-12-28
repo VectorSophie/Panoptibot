@@ -39,12 +39,15 @@ ISSUE_PROMPT = """{voice}
 Write this week's issue from the items below. Items are already selected and checked; write about each one, in the
 order given, as its own section. The ledger item opens the issue with the week's numbers in two or three sentences.
 For incidents, say what happened and why it was funny or notable, using the hook and quoting at most two of the
-listed lines. Earlier issues' openings are given so you do not repeat yourself.
+listed lines. Earlier issues' headlines and openings are given so you repeat neither their wording nor their shape;
+the ledger need not open with a number.
 
-Return JSON: headline (at most 12 words), sections (one per item: item key, heading of at most 6 words, body of
-40 to 120 words), closing (one sentence, optional, may be empty).
+Return JSON: headline (at most 12 words, about one thing: the week's single most striking item or pattern, never a
+list of several items), sections (one per item: item key, heading of at most 6 words, body of 40 to 120 words),
+closing (one sentence, optional, may be empty).
 
 Week: {week}
+Earlier headlines: {headlines}
 Earlier openings: {earlier}
 Items:
 {items}"""
@@ -159,10 +162,15 @@ def _names_in(values: dict) -> list[str]:
     return out
 
 
-async def write(model, week: str, items: list[dict], earlier: list[str], member_names: list[str]) -> dict:
+LISTY = re.compile(r",[^,]+,\s*and\b|,[^,]+\band\b[^,]*$", re.I)    # "X, Y, and Z": every first-draft headline
+
+
+async def write(model, week: str, items: list[dict], earlier: list[str], member_names: list[str],
+                headlines: list[str] = ()) -> dict:
     """The issue: headline, verified sections (with their history of problems), closing. Items are prompt items
     (item_for_prompt); the first is the ledger."""
     prompt = ISSUE_PROMPT.format(voice=VOICE, week=week, earlier=json.dumps(earlier[:4]),
+                                 headlines=json.dumps(list(headlines)[:4], ensure_ascii=False),
                                  items=json.dumps(items, ensure_ascii=False, indent=1))
     calls: list[dict] = []           # finish reasons and counts only, for diagnosing short or failed replies
     out = None
@@ -195,7 +203,9 @@ async def write(model, week: str, items: list[dict], earlier: list[str], member_
     closing = out.get("closing", "")
     if closing and [p for p in verify(closing, {"values": {}, "lines": []}, member_names) if "words" not in p]:
         closing = ""                 # the closing has no item: no numbers, quotes or names allowed
-    return {"headline": out.get("headline", "")[:120], "sections": sections, "closing": closing,
+    headline = out.get("headline", "")[:120]
+    return {"headline": headline, "headline_lists": bool(LISTY.search(headline)), "sections": sections,
+            "closing": closing,
             "whole_issue_failed": bool(out.get("fallback")), "calls": calls}
 
 

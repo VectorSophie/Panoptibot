@@ -27,6 +27,12 @@ OK = ("The soup discourse reached its natural conclusion when ann declared it st
 
 
 class VerifyTest(unittest.TestCase):
+    def test_list_headlines_are_recognised(self) -> None:
+        self.assertTrue(W.LISTY.search("A soup crisis, a bread schism, and a quiet Tuesday"))
+        self.assertTrue(W.LISTY.search("Soup, bread and silence"))
+        self.assertFalse(W.LISTY.search("The week the soup became load-bearing"))
+        self.assertIn("Earlier headlines", W.ISSUE_PROMPT)
+
     def test_numbers_in_words_are_checked(self) -> None:
         item = {"values": {"people": 3}, "lines": []}
         body = "Three people spent an afternoon on it, and one of them insisted the matter was settled. " * 2
