@@ -27,6 +27,14 @@ OK = ("The soup discourse reached its natural conclusion when ann declared it st
 
 
 class VerifyTest(unittest.TestCase):
+    def test_numbers_in_words_are_checked(self) -> None:
+        item = {"values": {"people": 3}, "lines": []}
+        body = "Three people spent an afternoon on it, and one of them insisted the matter was settled. " * 2
+        self.assertEqual(W.verify(body, item, NAMES), [])
+        problems = W.verify(body.replace("Three", "Twelve"), item, NAMES)
+        self.assertTrue(any("Twelve (12)" in p for p in problems), problems)
+        self.assertTrue(any("twice" in p for p in W.verify(body + " It happened twice.", item, NAMES)))
+
     def test_a_grounded_section_passes(self) -> None:
         self.assertEqual(W.verify(OK, ITEM, NAMES), [])
         self.assertEqual(W.verify(OK.replace("declared it structural", "said \"the soup is load-bearing\""), ITEM,

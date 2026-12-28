@@ -74,6 +74,12 @@ BANNED = [re.compile(p, re.I) for p in (
     "\u2014", r"\bdelve", r"\btapestry", r"\btestament\b", r"in conclusion", r"buckle up", r"let'?s dive",
     r"\bas an ai\b", r"it'?s not (?:just )?\w+(?: \w+)?, it'?s", r"#\w")]
 EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+# Numbers in words are claims too. "one" is left out ("one good joke"), as are vague quantities ("several").
+WORD_NUMBERS = {w: k for k, w in enumerate("zero _ two three four five six seven eight nine ten eleven twelve thirteen "
+                                           "fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()) if w != "_"}
+WORD_NUMBERS |= {"thirty": 30, "forty": 40, "fifty": 50, "hundred": 100, "thousand": 1000, "dozen": 12, "twice": 2,
+                 "thrice": 3, "double": 2, "triple": 3}
+WORD_NUMBER = re.compile(r"\b(" + "|".join(WORD_NUMBERS) + r")\b", re.I)
 
 
 def item_for_prompt(c: dict) -> dict:
@@ -123,6 +129,9 @@ def verify(body: str, item: dict, member_names: list[str]) -> list[str]:
         n = n.rstrip(".,")
         if n not in allowed and n.replace(",", "") not in {a.replace(",", "") for a in allowed}:
             problems.append(f"the number {n} is not among the item's values")
+    for w in WORD_NUMBER.findall(unquoted):
+        if str(WORD_NUMBERS[w.lower()]) not in {a.replace(",", "") for a in allowed}:
+            problems.append(f"the number {w} ({WORD_NUMBERS[w.lower()]}) is not among the item's values")
     people = {_norm(p) for p in _names_in(item["values"])}
     for name in member_names:
         if len(name) >= 3 and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", unquoted, re.I) and _norm(name) not in people:
