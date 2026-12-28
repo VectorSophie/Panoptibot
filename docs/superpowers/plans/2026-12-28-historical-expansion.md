@@ -1,7 +1,8 @@
 # Historical expansion: a staged plan (2026-12-28)
 
-Status: stage 0 approved and done (2026-12-28: implemented and tested on the scratch database; migration 008 not
-yet in production). Stage 1 awaits a decision. The unrestricted archive run stays off, and the CLI now refuses
+Status: stage 0 done; migration 008 deployed (2026-12-28). Stage 1 (October 2026 to the boundary: 94 channels and
+threads, 69,446 messages) approved conditionally and armed from 2026-12-29 04:00 KST in the nightly budget, with
+lanes for the 3 channels of 4,000 or more messages (the largest, 38,355, in 4 lanes). The unrestricted archive run stays off, and the CLI now refuses
 phase B without a stage start date. All numbers
 below are measured from production run records (`analysis.runs` 1 to 17), table sizes and the message store on
 2026-12-28, unless marked as an estimate.
@@ -121,8 +122,14 @@ Checks after each stage, all counts:
    message before DATE, assigns up to the seam, rebuilds the seam, then moves the seam down to that point so the
    next stage (an earlier `--from`) ends where this one began. `backfill_complete` becomes true only when a stage
    reaches a channel's first message. Phase B without `--from` is refused. No migration.
-2. Parallel windows for the largest channel: not built. Worth it only if stage 1 shows that channel bounding the
-   run.
+2. Parallel lanes, built after the performance review: backfill nights averaged 1.5 LLM calls in flight of 8
+   allowed (runs 9 and 10; llm_seconds over wall time), because the largest channel is assigned one message at a
+   time. A stage window of 4,000 or more messages is cut every 14 days at fixed dates; lanes resume from their own
+   assignments and are stitched by rebuilding the first 200 messages after each cut. Tested: the same conversations
+   as one lane, in any order and after an interruption. Other findings: prefix caching is on but the prompt shares
+   only its instruction between consecutive messages (utterance numbers and time differences change), so making the
+   prompt cache-friendly would mean re-validating it against the IRC gate; each call uses 210 to 280 completion
+   tokens (thinking included) and about 5,500 to 6,200 prompt tokens.
 3. Coherence audits: switched to the contiguous presentation (approved), which passed the probe's controls, rather
    than skipping backfilled conversations.
 4. Done: a rebuild that changes a conversation marks the proposals about it obsolete, keeping the previous status

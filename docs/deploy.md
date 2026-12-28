@@ -364,8 +364,16 @@ reviewed drafts.
   `UPDATE analysis.corrections SET status = 'proposed', decided_at = NULL, args = args - 'obsoleted'
   WHERE args ? 'obsoleted'`.
 - The GPU-host checkout runs the coherence audit in context from the next weekly run (no migration).
-- Migration 008 (`analysis.obsolete_proposals`) is written and tested but not deployed. Deploy it like 007 (dump,
-  build, `init-db` with `lock_timeout`, restart) before the first expansion stage; until then rebuilds skip it.
+- Migration 008 (`analysis.obsolete_proposals`) deployed 2026-12-28 like 007, after a dump that was restored into a
+  throwaway `postgres:17` with identical table counts. Rollback: `DROP FUNCTION analysis.obsolete_proposals(bigint[])`
+  and delete its `schema_migrations` row (nothing else depends on it), and `docker tag` the `rollback-b52cf81` image.
+- Expansion stages run from the nightly unit: `deploy/analysis-night.sh` runs the nightly run, then
+  `backfill --phases ab --from $STAGE_FROM` with what is left of the 3-hour budget. `STAGE_FROM` is set only in the
+  drop-in `~/.config/systemd/user/panoptibot-analysis.service.d/stage.conf` on the GPU host (stage 1:
+  `2026-10-01T00:00:00+09:00`). To suspend: `touch ~/.panoptibot-stage-paused`; to end: remove the drop-in and
+  `systemctl --user daemon-reload`.
+- The offline review document: `observer bundle` writes `OBSERVER_DIR/review-bundle.html`; copy that one file to a
+  private machine.
 - Review notes: save a page's marks as a file, copy it to the GPU host, and run `panoptibot-analysis notes --file F
   --who NAME`. `observer second-opinion --week W ...` loads Qwen4 (one GPU) for about 550 thinking calls over the
   five drafts; run it when a GPU is free.

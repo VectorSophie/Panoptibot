@@ -172,6 +172,15 @@ used 8,300 to 12,000 tokens), which sends the writer to its fallback, so the cap
 records each whole-issue call's finish reason, token count and sections returned and matched, so a recurrence will
 say what happened.
 
+Structural repetition (preliminary admin feedback, 2026-12-28: the five headlines follow one formula, W49 and W50
+most alike). Measured on the frozen baseline with content words masked: all five headlines are three-part lists
+(two commas and an "and"); the ledger section opens "N things in N" in three issues; 86 of 255 sentences begin with
+"the", "this" or "it"; 21 four-word phrases recur in three or more issues and 4 in all five. Cause: the writer is
+given nine items and asked for one headline, and it saw earlier issues' openings but never their headlines. The
+writer now sees earlier headlines, is asked for a headline about one thing, and list headlines are flagged
+(`headline_lists`). Variants are built beside the frozen baseline (`variants/headlines-v2`) for comparison; the
+narrator's voice is otherwise unchanged until the review.
+
 ## 7. Analytical reports: limits and changes (2026-12-28)
 
 Lore Evolution.

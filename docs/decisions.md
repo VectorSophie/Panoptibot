@@ -4,7 +4,7 @@ What the admins have approved, what still needs their decision, what only their 
 waits on which. Updated whenever one of these changes; the history of each item is in [DEVLOG](DEVLOG.md). Private
 content never appears here.
 
-Last updated 2026-12-28.
+Last updated 2026-12-28 (evening).
 
 ## Approved and done
 
@@ -16,19 +16,37 @@ Last updated 2026-12-28.
 | 2026-12-28 | Deploy `/recall` name and date narrowing | deployed and verified; rollback images tagged |
 | 2026-12-28 | Do not accept the 142 audit split proposals in bulk | none accepted |
 | 2026-12-28 | Audit: judge coherence in context; mark the 142 proposals obsolete keeping provenance | done: obsolete, with previous status and reason in each row; the contiguous presentation is live on the GPU host from the next weekly audit |
-| 2026-12-28 | Historical expansion stage 0: implementation and scratch-database tests | done: bounded `backfill --from`, the seam moves down per stage, phase B without `--from` is refused, rebuilds make proposals about changed conversations obsolete (migration 008, not yet in production), drafts record rebuilt conversations |
+| 2026-12-28 | Historical expansion stage 0: implementation and scratch-database tests | done: bounded `backfill --from`, the seam moves down per stage, phase B without `--from` is refused, rebuilds make proposals about changed conversations obsolete, drafts record rebuilt conversations |
+| 2026-12-28 | Migration 008, after a verified dump | deployed: the dump restored into a throwaway Postgres with identical table counts and is mirrored; the GPU-host role can execute the function and the ML role cannot; corrections unchanged; ingestion, `/recall`, access checks and doctor verified after the restart. Rollback: drop the function and its `schema_migrations` row, or restore the dump; previous bot image tagged `rollback-b52cf81` |
+| 2026-12-28 | Clear the uv download cache and unused Docker build cache | done: 17.4 GiB of cache files removed (5 GB freed, the rest is hard-linked into environments, which still work) and 0.7 GB of build cache; images, volumes and recovery points untouched. Disk: 90% used, 24 GB free |
+| 2026-12-28 | Exclude Docker's database volumes from Timeshift, after checking backups | checked: Postgres has a nightly dump (14 kept, mirrored to the GPU host, restore verified today); Qdrant holds only derived vectors that every derive run re-creates from the database. Only the two production volumes need excluding. Not yet applied: the config is root's (see below) |
+| 2026-12-28 | Expansion stage 1 (October 2026 to the boundary), conditionally | conditions met (performance baseline and lanes, storage, migration and backups); armed in the nightly unit from 2026-12-29 04:00 KST, inside the 3-hour budget. Not beyond stage 1 without a report |
+| 2026-12-28 | Real `/recall` queries as paired regression examples | recorded privately with incomplete relevance marked as such |
+| 2026-12-28 | Fix the coverage indicator and the duplicated message | fixed with regression tests and deployed |
 
 ## Decisions still needed
 
 | decision | recommendation | blocks |
 |---|---|---|
-| Deploy migration 008 to production (one additive SECURITY DEFINER function) | yes, with a dump first; it is needed before the first stage's seam rebuild, and the code skips it until then | expansion stage 1 |
-| Start expansion stage 1 (October 2026 up to the current seam, about 69,000 messages, 12 to 18 nights at the current budget) | after migration 008 and the storage change below | Observer W40 to W47, Chronicle horizons, significance labels |
-| Storage on the bot host (92% used, 19 GB free) | exclude `/var/lib/docker` from Timeshift; see below | expansion stage 1 |
+| Apply the Timeshift exclusion (needs root; the two commands are below) | yes, before stage 2 | expansion stage 2 headroom |
+| Stage 2 (July to September 2026) | only after stage 1's report and a review of the reconciliation at its seams | Observer for those weeks |
+| Contextual reranking in `/recall` | decide from `rerank.py` results (pending a free GPU) against the benchmark | event-level retrieval |
 | Training on Discord content ([model program proposals](superpowers/plans/2026-12-27-model-program-proposals.md), section 2) | option 2, after you review the updated proposals | every learned model |
 | Publishing any Observer issue | not before the review below | all public posting |
 
-Storage, investigated 2026-12-28 (nothing deleted or changed):
+Timeshift exclusion, to be run by the owner (root; it backs the config up first and excludes only the two
+production database volumes; existing snapshots age out on their own):
+
+```bash
+sudo cp /etc/timeshift/timeshift.json /etc/timeshift/timeshift.json.bak-2026-12-28
+sudo python3 -c "import json; p='/etc/timeshift/timeshift.json'; d=json.load(open(p)); d['exclude'] += ['/var/lib/docker/volumes/panoptibot-prod_pg-data/**', '/var/lib/docker/volumes/panoptibot-prod_qdrant-data/**']; json.dump(d, open(p, 'w'), indent=2)"
+```
+
+Headroom (Qdrant measured at about 24 KB per message including its indexes, Postgres about 1 KB): stage 1 adds about
+1.8 GB, the whole archive about 9.6 GB, leaving about 14 GB free (94%) after everything. Without the exclusion,
+Timeshift would also keep copies of the changed volume files in each of its 5 daily snapshots.
+
+Storage, first investigated 2026-12-28 (nothing deleted then):
 - Docker uses about 4 GB in total (images 1.9 GB, of which 1.5 GB reclaimable; volumes 1.4 GB; build cache 0.7 GB).
   The databases are small; the expansion would add about 4.5 GB of Qdrant and 0.4 GB of Postgres.
 - Timeshift takes a daily snapshot of the root filesystem (5 kept, 40 GB used), excluding home directories but not
@@ -44,11 +62,11 @@ Storage, investigated 2026-12-28 (nothing deleted or changed):
 
 | review | what it gives | status |
 |---|---|---|
-| The five draft issues, through their review pages (marks saved as a file, `notes` imports them) | the first reference labels for selection, interestingness, the screen, the narrator, interpretation and missing material | started by the admins 2026-12-28; no notes imported yet |
+| The five draft issues, through their review pages or the offline document (`review-bundle.html`, one file with every page; `notes` imports its single save) | the first reference labels for selection, interestingness, the screen, the narrator, interpretation and missing material | started by the admins 2026-12-28. Preliminary feedback: all five headlines follow one three-part list formula, W49 and W50 most alike (recorded; headline variants are being built, baselines frozen). No notes imported yet |
 | Screened-out material (ten per issue shown first) | the screen's false-positive rate, which decides whether it is too aggressive | waiting |
 | Lore: about thirty expressions shown first | which "internet vocabulary" means something here, which unrecognised words are the server's own; sets the specificity threshold | waiting |
 | Chronicle and Atlas pages | whether "mattered" and the activity-normalised ties match the admins' sense of the server | waiting |
-| Real `/recall` questions | the only real retrieval evaluation; intake is ready (`experiments/recall_eval`, `real_queries.json`) | two were mentioned on 2026-12-28 but did not arrive with the message |
+| Real `/recall` questions | the only real retrieval evaluation (`experiments/recall_eval`, private `real_queries.json`) | two recorded 2026-12-28 (a paired found and missed query); more are welcome, each with the message you wanted |
 | Blind conversation labels (sample1 #485 to 544, sample3 #818 to 877) | validation of the graph on this server's chat | waiting since 2026-12-17 |
 
 Missing feedback is never treated as approval, and no label is generated in an admin's place: model opinions (the
@@ -64,6 +82,7 @@ judgments, separately from review notes.
 - Retrieval changes beyond the deployed narrowing: real `/recall` questions.
 - Significance forecasting (proposal 3.3): expansion stages, then training authorisation.
 - Retrospective issues for older weeks (mandate phase D): expansion coverage of those weeks.
-- Independent of any review (in progress or done): stage 0 code; the second screening opinion, which orders the
-  review and needs one GPU free; deterministic verifier additions (numbers in words, done: it flags 6 of 47 passing
-  baseline sections, which the review will show to be errors or idioms).
+- Waiting only for a free GPU (a guarded runner starts them when gpuq has a free slot, outside the nightly window):
+  the second screening opinion, the reranking comparison with its event-level queries, and headline variants.
+- On the roadmap, after the draft review gives a reference set: the meaning-level claim check.
+- Training stays on hold; publishing stays disabled.

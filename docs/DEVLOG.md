@@ -549,3 +549,32 @@ and reviews now live in one record: [decisions.md](decisions.md).
   the admins' message did not arrive with it.
 - Storage, investigated without changes: Docker uses about 4 GB; Timeshift snapshots the root filesystem daily,
   Docker volumes included, and holds 40 GB. Excluding `/var/lib/docker` from it is the recommendation.
+
+## 2026-12-28, evening: migration 008, storage, stage 1 armed, Recall's first real failures
+
+- Migration 008 deployed after a dump verified by restoring it into a throwaway Postgres (identical table counts)
+  and mirroring it. Ingestion, `/recall` (with its two fixes), access checks, doctor and the corrections all checked
+  after the restart.
+- Recall fixes: a message could appear twice in a card when two hits were adjacent (excerpts now merge); coverage
+  read "169 of 166" because it counted containers whose channels left scope (both now count only containers with
+  visible messages).
+- Storage: only the two production database volumes hold application data. Postgres is covered by the nightly
+  dump; Qdrant is re-created from the database by any derive run, so neither needs Timeshift. The exclusion needs
+  root and is left for the owner. The uv cache and the Docker build cache were cleared (5.7 GB freed; 90% used,
+  24 GB free).
+- Performance: backfill nights averaged 1.5 LLM calls in flight of 8 allowed, because the largest channel is
+  assigned one message at a time. Large stage windows now run as parallel lanes cut every 14 days and stitched by
+  boundary rebuilds. Prefix caching gains little without changing the validated prompt.
+- Stage 1 (October 2026 to the boundary, 94 containers, 69,446 messages, the largest channel in 4 lanes) is armed
+  in the nightly unit from 2026-12-29, after the incremental run and within its 3-hour budget, with a pause file and
+  skips when the nightly run fails or the budget is spent.
+- Recall: the admins' two queries are recorded privately as a paired regression (a slang word found both incidents;
+  a paraphrase found neither). The trace shows both incidents among production's candidates at ranks 15 and 16, with
+  the slang message about 8,000th for the paraphrase. Pooled windows, reply passages, subtopics and conversations
+  all scored below single messages on the benchmark (0.52, 0.47, 0.52, 0.30 against 0.67 recall@4). A contextual
+  reranking comparison with 60 synthetic event-level queries is ready and waits for a free GPU.
+- Observer: all five headlines are three-part lists; the writer never saw earlier headlines. It now does, and is
+  asked for one-subject headlines; variants will be built beside the frozen baseline. An offline, self-contained
+  review document (`review-bundle.html`) holds every draft, report and audit case with per-page marks and one save.
+- GPU work (second screening opinion, reranking, headline variants) waits in a guarded runner: both gpuq slots were
+  held by an admin's own jobs.
