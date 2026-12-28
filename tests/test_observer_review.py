@@ -74,3 +74,28 @@ class LoreFirstTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BundleTest(unittest.TestCase):
+    def test_one_document_with_every_page_and_unique_radio_names(self) -> None:
+        from panoptibot.observer import bundle as BD
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "observer"
+            for w in ("2026-W10", "2026-W11"):
+                (root / w).mkdir(parents=True)
+                (root / w / "issue.json").write_text("{}")
+                (root / w / "review.html").write_text(
+                    f'<html><head><style>{RD.CSS}</style></head><body data-week="{w}"><div class="savebar">x <a href="../index.html">index</a></div>'
+                    '<fieldset data-item="k" data-kind="sections"><input type="radio" name="v0" data-f="verdict" '
+                    'value="keep"></fieldset><img src="data:image/png;base64,AAAA"><script>alert(1)</script></body></html>')
+            (root / "lore.html").write_text(f'<html><style>{RD.CSS}</style><body data-page="lore">lore page</body></html>')
+            (root.parent / "audit_probe").mkdir()
+            (root.parent / "audit_probe" / "cases.html").write_text("<!doctype html><style>.m{padding:2px}</style><h1>cases</h1>")
+            page = BD.build(root)
+        self.assertEqual(page.count('<section class="page"'), 4)
+        self.assertIn('name="w-2026-W10-v0"', page)
+        self.assertIn('name="w-2026-W11-v0"', page)
+        self.assertNotIn("alert(1)", page)                   # page scripts are replaced by the document's own
+        self.assertIn('data-week="2026-W10"', page)
+        self.assertIn("#a-audit .m{", page)                  # the cases page's style stays inside its section
+        self.assertNotIn('href="../', page)                  # no links that need other files

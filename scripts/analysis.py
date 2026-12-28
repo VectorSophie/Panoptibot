@@ -405,6 +405,10 @@ async def observer(url: str, args) -> dict:
         async with await connect(url) as conn, llm:
             await OI.refresh_all(conn, root)          # privacy first, for every stored draft, baseline and variant
             names = sorted(n for (n,) in await (await conn.execute("SELECT display_name FROM v_members")).fetchall())
+            if args.action == "bundle":    # after the privacy refresh above, so it holds nothing withdrawn
+                from panoptibot.observer import bundle as BD
+                OI._write(root / "review-bundle.html", BD.build(root))
+                return {"path": str(root / "review-bundle.html"), "bytes": (root / "review-bundle.html").stat().st_size}
             if args.action == "snapshot":
                 dest = OI.snapshot(root, args.name)
                 return {"baseline": str(dest), "weeks": len(json.loads((dest / "baseline.json").read_text())["weeks"])}
@@ -452,12 +456,16 @@ async def notes(url: str, path: str, who: str) -> dict:
 
     root = Path(env("OBSERVER_DIR", "observer")).expanduser()
     data = json.loads(Path(path).read_text())
-    if "week" in data:
-        async with await connect(url) as conn:
-            issue = await OI.notes(conn, root, data["week"], data, who)
-        last = issue["review_notes"][-1]
-        return {"week": issue["week"], **{k: len(v) for k, v in last.items() if isinstance(v, dict)}}
-    out = RV.store(root, data, who)
+    pages = data["bundle"] if "bundle" in data else [data]      # the offline review document saves every page at once
+    out: dict = {"pages": len(pages)}
+    async with await connect(url) as conn:
+        for d in pages:
+            if "week" in d:
+                issue = await OI.notes(conn, root, d["week"], d, who)
+                last = issue["review_notes"][-1]
+                out[d["week"]] = sum(len(v) for v in last.values() if isinstance(v, dict))
+            else:
+                out[d.get("page", "?")] = RV.store(root, d, who)["entries"]
     OI.write_index(root)
     return out
 
@@ -600,7 +608,7 @@ def main() -> None:
     d.add_argument("--run", type=int, required=True)
     o = sub.add_parser("observer")
     o.add_argument("action", choices=("build", "drop", "regenerate", "edit", "notes", "approve", "refresh", "snapshot",
-                                      "second-opinion"))
+                                      "second-opinion", "bundle"))
     o.add_argument("--week", action="append", help="ISO week, e.g. 2026-W52 (build: repeatable)")
     o.add_argument("--name", help="snapshot: the baseline's name")
     o.add_argument("--variant", help="build: write into OBSERVER_DIR/variants/NAME, leaving the drafts alone")
