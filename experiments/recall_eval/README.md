@@ -60,14 +60,15 @@ The admins' own questions are the evaluation synthetic queries cannot replace. E
 of the wanted messages are in the conversation graph (a miss outside the graph is a coverage problem, not a
 retrieval one) and each system's rank. With a handful of queries these are cases to learn from, not metrics.
 
-## Why "[removed]" missed (2026-12-28)
+## Why the admins' paraphrased query missed (2026-12-28)
 
 `representations.py trace` on the two real queries, with production's vectors:
 
-- Query A ("[removed]") found both incidents: their linked messages rank 1 and 2 among all messages.
+- Query A (one slang word that the incidents' messages use) found both incidents: their linked messages rank 1
+  and 2 among all messages.
 - Query B, a paraphrase of A with no shared wording, missed both. Both conversations were in production's 100-hit
   candidate pool, at conversation ranks 15 and 16. Message similarities: 0.539 at rank 1, 0.521 at rank 4, 0.492 for
-  the incidents' best messages (median 0.294). The "[removed]" message itself ranks about 8,000th: the embedder does
+  the incidents' best messages (median 0.294). The message with the slang word ranks about 8,000th: the embedder does
   not connect the slang with its meaning. The failure is ranking among close candidates, not candidate recall.
 
 Pooled retrieval units built from the same message vectors (mean-pooled, CPU only) do not help:
