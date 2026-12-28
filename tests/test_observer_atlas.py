@@ -41,6 +41,26 @@ class AtlasTest(unittest.TestCase):
         self.assertIn("How the server talks to itself", page)
         self.assertEqual(counts["members"], 3)
 
+    def test_lift_normalises_by_activity(self) -> None:
+        from collections import Counter
+        # ann sends a lot to everyone; ben's few messages all go to cyd, who receives little otherwise
+        edges = Counter({(1, 2): 40, (1, 3): 40, (2, 3): 10, (3, 1): 10})
+        x = AT.lift(edges)
+        self.assertGreater(x[(2, 3)], x[(1, 2)])                # ben to cyd is stronger than its raw 10 suggests
+        self.assertAlmostEqual(x[(1, 2)], 40 / (80 * 40 / 100))
+
+    def test_change_against_own_baseline(self) -> None:
+        msgs, mid = [], 1
+        for mo, n in enumerate([60, 70, 65, 75, 68, 300], start=1):   # five ordinary months, then a burst
+            for k in range(n):
+                msgs.append(F.Msg(mid, 1, 7, datetime(2026, mo, 1 + k % 28, k % 24, tzinfo=UTC), None, "x", False, ()))
+                mid += 1
+        h = F.History(ZoneInfo("UTC"), msgs, {1: "ann"}, {7: ("general", None)}, {})
+        changes = AT.baseline_changes(h)
+        self.assertEqual([(c["month"], c["metric"]) for c in changes if c["metric"] == "messages"], [("2026-06", "messages")])
+        self.assertEqual(changes[0]["baseline_months"], 5)
+        self.assertFalse([c for c in changes if c["metric"] == "reply_share"])    # always 0: no spread, no claim
+        self.assertFalse(AT.baseline_changes(h, upto="2026-05"))
 
 if __name__ == "__main__":
     unittest.main()

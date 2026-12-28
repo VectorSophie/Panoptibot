@@ -1,7 +1,11 @@
 """Culture Atlas, first version: how the community talks to itself, over its whole history, from observations only.
 
 - The interaction network per month: explicit replies and mentions between members (directed, weighted), with its
-  density and reciprocity, the strongest ties, and ties that formed or faded since the month before.
+  density and reciprocity, the strongest ties, and ties that formed or faded since the month before. Raw weight
+  mostly says who is active, so ties are also given as lift: observed weight over what the two members' overall
+  sending and receiving would give if they addressed people at random.
+- Changes against each member's own history: a month whose messages, reply share, reach or session starts sit far
+  from that member's earlier months (robust z on the median and MAD), not from the server's average.
 - Observable behaviour per member, with sample sizes: how often they start a session (the first message after a
   channel has been silent for two hours), how often they reply, how many people they reply to, when they are
   active, how much they bridge otherwise separate people (betweenness), reactions given and received, and the
@@ -22,6 +26,10 @@ from panoptibot.observer import facts as F
 from panoptibot.observer import lore as L
 
 SESSION_GAP = timedelta(hours=2)
+LIFT_MIN_WEIGHT = 5      # a tie needs this much observed weight before its lift is shown
+BASELINE_MONTHS = 4      # earlier months a member needs before a change against their own baseline is reported
+BASELINE_MIN = 50        # messages in the month compared
+BASELINE_Z = 2.5
 SMALL = 200              # messages: below this, a member's numbers are marked as a small sample
 DISTINCT_MIN = 8         # uses of a word by a member before it can be called theirs
 
@@ -42,6 +50,61 @@ def network(h: F.History) -> dict[str, Counter]:
             if u != m.author and u in h.names:
                 out[k][(m.author, u)] += 0.5
     return out
+
+
+def lift(edges: Counter) -> dict[tuple[int, int], float]:
+    """Observed directed weight over its expectation under random addressing that keeps each member's total sent
+    and received weight (the configuration model's expectation, self-ties excluded only approximately)."""
+    out_w: Counter = Counter()
+    in_w: Counter = Counter()
+    for (a, b), w in edges.items():
+        out_w[a] += w
+        in_w[b] += w
+    total = sum(edges.values())
+    return {(a, b): w / (out_w[a] * in_w[b] / total) for (a, b), w in edges.items() if total}
+
+
+def monthly_behaviour(h: F.History) -> dict[int, dict[str, dict[str, float]]]:
+    """member -> month -> messages, reply share, reach and sessions started per 100 messages."""
+    last_in_channel: dict[int, object] = {}
+    acc: dict[tuple[int, str], dict] = defaultdict(lambda: {"n": 0, "replies": 0, "reach": set(), "started": 0})
+    for m in h.msgs:
+        a = acc[(m.author, month(m.at, h.tz))]
+        prev = last_in_channel.get(m.channel)
+        a["started"] += prev is None or m.at - prev >= SESSION_GAP
+        last_in_channel[m.channel] = m.at
+        a["n"] += 1
+        p = h.by_id.get(m.reply_to) if m.reply_to else None
+        if p and p.author != m.author:
+            a["replies"] += 1
+            a["reach"].add(p.author)
+    out: dict[int, dict[str, dict[str, float]]] = defaultdict(dict)
+    for (who, k), a in acc.items():
+        out[who][k] = {"messages": a["n"], "reply_share": a["replies"] / a["n"], "reach": len(a["reach"]),
+                       "start_rate": 100 * a["started"] / a["n"]}
+    return out
+
+
+def baseline_changes(h: F.History, upto: str | None = None) -> list[dict]:
+    """For each member's months (up to `upto`), metrics far from that member's own earlier months."""
+    out = []
+    for who, months in monthly_behaviour(h).items():
+        keys = sorted(k for k in months if upto is None or k <= upto)
+        for i, k in enumerate(keys):
+            past = [months[x] for x in keys[:i] if months[x]["messages"] >= BASELINE_MIN]
+            if len(past) < BASELINE_MONTHS or months[k]["messages"] < BASELINE_MIN:
+                continue
+            for metric, value in months[k].items():
+                hist = [p[metric] for p in past]
+                med = statistics.median(hist)
+                mad = statistics.median(abs(x - med) for x in hist) * 1.4826
+                if mad == 0:
+                    continue
+                z = (value - med) / mad
+                if abs(z) >= BASELINE_Z:
+                    out.append({"member": who, "month": k, "metric": metric, "value": round(value, 3),
+                                "baseline_median": round(med, 3), "baseline_months": len(past), "z": round(z, 1)})
+    return sorted(out, key=lambda c: (c["month"], -abs(c["z"])))
 
 
 def graph_stats(edges: Counter, people: set[int]) -> dict:
@@ -191,10 +254,19 @@ def report(h: F.History) -> tuple[str, dict]:
         faded = [p for p, w in prev_pairs.items() if w >= 10 and cur_pairs.get(p, 0) < 2]
         top = ", ".join(" & ".join(E(h.names.get(x, "?")) for x in sorted(p)) + f" ({w:.0f})"
                         for p, w in cur_pairs.most_common(3))
+        lifts = lift(net[k])
+        above = sorted(((e, x) for e, x in lifts.items() if net[k][e] >= LIFT_MIN_WEIGHT), key=lambda t: -t[1])[:3]
+        top_lift = ", ".join(f"{E(h.names.get(a, '?'))} to {E(h.names.get(b, '?'))} ({x:.1f}x, {net[k][(a, b)]:.0f})"
+                             for (a, b), x in above)
         rows.append(f"<tr><td>{k}</td><td>{s['people']}</td><td>{s['ties']}</td><td>{s['density']}</td>"
-                    f"<td>{s['reciprocity']}</td><td>{top}</td><td>{len(formed)}</td><td>{len(faded)}</td></tr>")
+                    f"<td>{s['reciprocity']}</td><td>{top}</td><td>{top_lift}</td><td>{len(formed)}</td>"
+                    f"<td>{len(faded)}</td></tr>")
         prev = net[k]
     ppl = people(h, by_author_terms(h))
+    changes = baseline_changes(h)
+    crow = "".join(f"<tr><td>{c['month']}</td><td>{E(h.names.get(c['member'], '?'))}</td><td>{c['metric']}</td>"
+                   f"<td>{c['value']}</td><td>{c['baseline_median']}</td><td>{c['baseline_months']}</td>"
+                   f"<td>{c['z']:+.1f}</td></tr>" for c in changes[-60:])
     prow = "".join(
         f"<tr{' class=dropped' if p.small_sample else ''}><td>{E(p.name)}</td><td>{p.messages}</td>"
         f"<td>{p.start_rate}</td><td>{100 * p.reply_share:.0f}%</td><td>{p.reach}</td><td>{p.median_hour:02d}:00</td>"
@@ -210,10 +282,16 @@ most often on the shortest path between two others). Distinct words: weighted lo
 everyone else, z above 3, used at least {DISTINCT_MIN} times. Greyed rows: fewer than {SMALL} messages, a small
 sample. None of this is a judgement of character.</div></header><main>
 <h2 style="margin-top:20px">The network, month by month</h2><table class="cands"><tr><th>month</th><th>people</th>
-<th>ties</th><th>density</th><th>reciprocity</th><th>strongest ties (weight)</th><th>formed</th><th>faded</th></tr>
+<th>ties</th><th>density</th><th>reciprocity</th><th>strongest ties (weight)</th><th>most above expectation
+(lift, weight at least {LIFT_MIN_WEIGHT})</th><th>formed</th><th>faded</th></tr>
 {''.join(rows)}</table>
+<h2 style="margin-top:28px">Changes against each member's own history</h2><div class="meta">A month is listed when a
+measure sits at least {BASELINE_Z} robust standard deviations from that member's own earlier months (median and MAD,
+at least {BASELINE_MONTHS} earlier months with {BASELINE_MIN} or more messages). A change in behaviour, not an
+explanation of it. Latest 60 shown.</div><table class="cands"><tr><th>month</th><th>member</th><th>measure</th>
+<th>value</th><th>own median before</th><th>months of baseline</th><th>z</th></tr>{crow}</table>
 <h2 style="margin-top:28px">Members, as observed</h2><table class="cands"><tr><th>member</th><th>messages</th>
 <th>sessions started per 100</th><th>replies</th><th>reach</th><th>median hour</th><th>night</th><th>bridge</th>
 <th>reactions given</th><th>received</th><th>distinct words</th></tr>{prow}</table></main></body></html>"""
     return page, {"months": len(months), "members": len(ppl), "small_samples": sum(p.small_sample for p in ppl),
-                  "with_distinct_words": sum(bool(p.distinct_words) for p in ppl)}
+                  "with_distinct_words": sum(bool(p.distinct_words) for p in ppl), "baseline_changes": len(changes)}
