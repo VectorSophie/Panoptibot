@@ -209,7 +209,7 @@ def spearman(xs: list[float], ys: list[float]) -> float:
 def report(h: F.History, events: list[Event], snap: dict) -> str:
     import html
 
-    from panoptibot.observer.render import CSS
+    from panoptibot.observer.render import CSS, REVIEW_JS, _radios, savebar
     E = html.escape
     convs = [e for e in events if e.kind == "conversation"]
     births = sorted((e for e in events if e.kind == "lore_birth"), key=lambda e: e.at)
@@ -257,7 +257,9 @@ def report(h: F.History, events: list[Event], snap: dict) -> str:
                 f"(percentile in its week)</td></tr><tr><td>significance</td><td>{e.significance:.2f}</td></tr>"
                 f"<tr><td>later relations</td><td>{rel or 'none'}</td></tr><tr><td>replies from later</td>"
                 f"<td>{len(ev['replies_in_from_later'])}</td></tr><tr><td>expressions first observed here</td>"
-                f"<td>{lore or 'none'}</td></tr></table></div></div>")
+                f"<td>{lore or 'none'}</td></tr></table><fieldset class='review' data-kind='chronicle' "
+                f"data-item='{E(e.key)}'>{_radios('c' + e.key, 'assessment', ['mattered', 'did_not_matter', 'unsure'])}"
+                f"<textarea data-f='note' placeholder='why, in a few words'></textarea></fieldset></div></div>")
 
     hindsight = sorted((e for e in convs if e.significance > 0), key=lambda e: -e.significance)[:25]
     loud = sorted(convs, key=lambda e: -e.prominence * (e.evidence["messages"] ** 0.5))[:10]
@@ -269,7 +271,7 @@ def report(h: F.History, events: list[Event], snap: dict) -> str:
                       for c in snap["changed"]) or "no earlier snapshot, or nothing changed by 0.5 or more"
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Chronicle (private)</title><style>{CSS}</style>
-</head><body><header><div class="kicker">Panoptibot · Chronicle · private report · as of {E(snap['asof'][:16])}</div>
+</head><body data-page="chronicle">{savebar("chronicle")}<header><div class="kicker">Panoptibot · Chronicle · private report · as of {E(snap['asof'][:16])}</div>
 <h1>What mattered, and what was merely loud</h1><div class="meta">{len(convs)} conversations of the graph and
 {len(births)} expression births over the whole history. Prominence is a conversation's size, people, reactions and
 laughter as a percentile within its week; significance is what came after (later conversations relating back,
@@ -283,4 +285,5 @@ recent weeks only.</div></header><main>
 <h2 style="margin-top:28px">Loud at the time</h2>{''.join(card(e) for e in loud)}
 <h2 style="margin-top:28px">Expression births, whole history</h2><table class="cands"><tr><th>first observed</th>
 <th>expression</th><th>by</th><th>uses since</th><th>people</th><th>status</th></tr>{birth_rows}</table>
-<h2 style="margin-top:28px">Changed since the previous snapshot</h2><div class="ev">{changed}</div></main></body></html>"""
+<h2 style="margin-top:28px">Changed since the previous snapshot</h2><div class="ev">{changed}</div></main>
+<script>{REVIEW_JS}</script></body></html>"""

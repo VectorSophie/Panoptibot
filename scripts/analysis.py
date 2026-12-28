@@ -383,7 +383,7 @@ async def observer(url: str, args) -> dict:
     root = Path(env("OBSERVER_DIR", "observer")).expanduser()
     tz = ZoneInfo(env("SERVER_TZ", "UTC"))
     model_name = env("LLM_MODEL", "Qwen4-35B-A3B")
-    needs_llm = args.action in ("build", "regenerate")
+    needs_llm = args.action in ("build", "regenerate", "second-opinion")
     loaded_before = model_loaded(model_name) if needs_llm else True
     llm = LLM(env("LLM_ENDPOINT"), model_name, concurrency=int(env("LLM_CONCURRENCY", "4")))
     try:
@@ -395,6 +395,12 @@ async def observer(url: str, args) -> dict:
                 return {"baseline": str(dest), "weeks": len(json.loads((dest / "baseline.json").read_text())["weeks"])}
             if not args.week:
                 raise SystemExit("--week is required for this action")
+            if args.action == "second-opinion":
+                from panoptibot.observer import facts as F
+                h = await F.load(conn, tz)
+                outs = [await OI.second_opinion(conn, llm, root, week, h) for week in sorted(args.week)]
+                return {k: sum(o[k] for o in outs) for k in outs[0] if k != "week"} | {"weeks": len(outs),
+                                                                                       "llm_calls": llm.usage.calls}
             if args.action == "build":      # several weeks: oldest first, so each sees the issues before it
                 store = root / "variants" / args.variant if args.variant else root   # a variant never touches drafts
                 for week in sorted(args.week):
@@ -420,6 +426,23 @@ async def observer(url: str, args) -> dict:
             "sections_ok": sum(1 for s in secs if s.get("ok") and not s.get("dropped")),
             "sections_failed": sum(1 for s in secs if not s.get("ok")), "llm_calls": llm.usage.calls,
             "path": str(root / issue["week"] / "review.html")}
+
+
+async def notes(url: str, path: str, who: str) -> dict:
+    """Store review notes saved from a draft's page (with the issue) or a report's page (beside the report)."""
+    from pathlib import Path
+
+    from panoptibot.observer import issue as OI
+    from panoptibot.observer import review as RV
+
+    root = Path(env("OBSERVER_DIR", "observer")).expanduser()
+    data = json.loads(Path(path).read_text())
+    if "week" in data:
+        async with await connect(url) as conn:
+            issue = await OI.notes(conn, root, data["week"], data, who)
+        last = issue["review_notes"][-1]
+        return {"week": issue["week"], **{k: len(v) for k, v in last.items() if isinstance(v, dict)}}
+    return RV.store(root, data, who)
 
 
 async def atlas(url: str) -> dict:
@@ -472,7 +495,8 @@ async def lore(url: str, classify: bool = False) -> dict:
                 unload(model_name)
         asked = len(todo)
         OI._write(cache, _json.dumps(known, ensure_ascii=False, indent=1))
-    page, counts = lore_report.build(h, known.get(model_name, {}))
+    from panoptibot.observer import review as RV
+    page, counts = lore_report.build(h, known.get(model_name, {}), prune=lambda terms: RV.prune(root, "lore", terms))
     OI._write(root / "lore.html", page)
     OI.write_index(root)
     return counts | {"model_asked": asked, "path": str(root / "lore.html")}
@@ -499,6 +523,8 @@ async def chronicle(url: str) -> dict:
         counts = L.count(((m.id, m.author, m.at, m.text) for m in h.msgs), week_start, names)
         events = await C.conversations(conn, h, counts, asof) + C.lore_births(h, counts)
     C.mark_sleepers(events)
+    from panoptibot.observer import review as RV
+    pruned = RV.prune(root, "chronicle", {e.key for e in events})   # notes about conversations gone from view
     snaps = root / "chronicle"
     snaps.mkdir(mode=0o700, parents=True, exist_ok=True)
     previous = sorted(snaps.glob("*.json"))
@@ -517,7 +543,8 @@ async def chronicle(url: str) -> dict:
                                   "replies_in": len(e.evidence["replies_in_from_later"]),
                                   "expressions": len(e.evidence["lore_first_observed_here"]),
                                   "messages": e.evidence["messages"]} for e in convs if e.sleeper],
-            "changed_since_previous": len(snap["changed"]), "path": str(root / "chronicle.html")}
+            "changed_since_previous": len(snap["changed"]), "notes_pruned": pruned,
+            "path": str(root / "chronicle.html")}
 
 
 def _date(s: str) -> datetime:
@@ -555,7 +582,8 @@ def main() -> None:
     d = sub.add_parser("derive")
     d.add_argument("--run", type=int, required=True)
     o = sub.add_parser("observer")
-    o.add_argument("action", choices=("build", "drop", "regenerate", "edit", "notes", "approve", "refresh", "snapshot"))
+    o.add_argument("action", choices=("build", "drop", "regenerate", "edit", "notes", "approve", "refresh", "snapshot",
+                                      "second-opinion"))
     o.add_argument("--week", action="append", help="ISO week, e.g. 2026-W52 (build: repeatable)")
     o.add_argument("--name", help="snapshot: the baseline's name")
     o.add_argument("--variant", help="build: write into OBSERVER_DIR/variants/NAME, leaving the drafts alone")
@@ -568,6 +596,9 @@ def main() -> None:
     sub.add_parser("lore").add_argument("--classify", action="store_true",
                                         help="ask the local model which expressions are known outside the server")
     sub.add_parser("chronicle")
+    nt = sub.add_parser("notes", help="store review notes saved from a draft's or a report's page")
+    nt.add_argument("--file", required=True)
+    nt.add_argument("--who", required=True)
     sub.add_parser("atlas")
     args = ap.parse_args()
     if args.command == "backfill" and args.phases == "ab" and not args.from_date:
@@ -600,6 +631,9 @@ def main() -> None:
         return
     if args.command == "chronicle":
         print(" ".join(f"{k}={v}" for k, v in asyncio.run(chronicle(url)).items()))
+        return
+    if args.command == "notes":
+        print(" ".join(f"{k}={v}" for k, v in asyncio.run(notes(url, args.file, args.who)).items()))
         return
     if args.command == "lore":
         print(" ".join(f"{k}={v}" for k, v in asyncio.run(lore(url, args.classify)).items()))

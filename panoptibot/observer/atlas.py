@@ -234,7 +234,7 @@ def by_author_terms(h: F.History) -> dict[int, Counter]:
 def report(h: F.History) -> tuple[str, dict]:
     import html
 
-    from panoptibot.observer.render import CSS
+    from panoptibot.observer.render import CSS, REVIEW_JS, savebar
     E = html.escape
     net = network(h)
     months = sorted(net)
@@ -274,13 +274,16 @@ def report(h: F.History) -> tuple[str, dict]:
         f"<td>{p.reactions_received}</td><td>{E(', '.join(w for w, _, _ in p.distinct_words))}</td></tr>" for p in ppl)
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Culture Atlas (private)</title>
-<style>{CSS}</style></head><body><header><div class="kicker">Panoptibot · Culture Atlas · private report</div>
+<style>{CSS}</style></head><body data-page="atlas">{savebar("atlas")}<header><div class="kicker">Panoptibot · Culture Atlas · private report</div>
 <h1>How the server talks to itself</h1><div class="meta">Observed behaviour only, over the whole history. Ties are
 explicit replies (1) and mentions (0.5) between members, per month. A session starts with the first message after a
 channel has been silent for two hours. Bridge is betweenness over the last three months of replies (1 = the member
 most often on the shortest path between two others). Distinct words: weighted log-odds of the member against
 everyone else, z above 3, used at least {DISTINCT_MIN} times. Greyed rows: fewer than {SMALL} messages, a small
-sample. None of this is a judgement of character.</div></header><main>
+sample. None of this is a judgement of character.</div><fieldset class="review" data-kind="atlas" data-item="page">
+<b>Your read of this page</b><textarea data-f="wrong"
+placeholder="what looks wrong (a tie, a change, a number)"></textarea><textarea data-f="surprising" placeholder="what is true but surprising, or missing"></textarea></fieldset>
+</header><main>
 <h2 style="margin-top:20px">The network, month by month</h2><table class="cands"><tr><th>month</th><th>people</th>
 <th>ties</th><th>density</th><th>reciprocity</th><th>strongest ties (weight)</th><th>most above expectation
 (lift, weight at least {LIFT_MIN_WEIGHT})</th><th>formed</th><th>faded</th></tr>
@@ -292,6 +295,7 @@ explanation of it. Latest 60 shown.</div><table class="cands"><tr><th>month</th>
 <th>value</th><th>own median before</th><th>months of baseline</th><th>z</th></tr>{crow}</table>
 <h2 style="margin-top:28px">Members, as observed</h2><table class="cands"><tr><th>member</th><th>messages</th>
 <th>sessions started per 100</th><th>replies</th><th>reach</th><th>median hour</th><th>night</th><th>bridge</th>
-<th>reactions given</th><th>received</th><th>distinct words</th></tr>{prow}</table></main></body></html>"""
+<th>reactions given</th><th>received</th><th>distinct words</th></tr>{prow}</table></main>
+<script>{REVIEW_JS}</script></body></html>"""
     return page, {"months": len(months), "members": len(ppl), "small_samples": sum(p.small_sample for p in ppl),
                   "with_distinct_words": sum(bool(p.distinct_words) for p in ppl), "baseline_changes": len(changes)}

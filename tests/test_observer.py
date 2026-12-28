@@ -161,9 +161,13 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
 
                     # review notes from the page are stored as labels; unknown keys are ignored
                     issue = await OI.notes(conn, root, WEEK, {"week": WEEK, "sections": {
-                        f"conv:{cid}": {"verdict": "keep", "funny": "2", "note": "the saga note"}, "nope": {}},
-                        "screen": {}}, "tester")
-                    self.assertEqual(list(issue["review_notes"][0]["sections"]), [f"conv:{cid}"])
+                        f"conv:{cid}": {"verdict": "keep", "funny": "2", "misinterpreted": True, "note": "the saga note"},
+                        "nope": {}}, "screen": {}, "issue": {"issue": {"narrator": "2", "missing": "the cake affair"}},
+                        "left_out": {"not-a-candidate": {"should_include": True}}}, "tester")
+                    last = issue["review_notes"][0]
+                    self.assertEqual(list(last["sections"]), [f"conv:{cid}"])
+                    self.assertEqual(last["issue"]["issue"]["narrator"], "2")
+                    self.assertEqual(last["left_out"], {})                            # unknown keys are ignored
                     with self.assertRaises(ValueError):
                         await OI.notes(conn, root, WEEK, {"week": "2020-W01"}, "tester")
                     self.assertIn(f"{WEEK}/review.html", (root / "index.html").read_text())
@@ -182,6 +186,14 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(moved["conversation_now"], [succ])
                     await conn.execute("UPDATE analysis.conversations SET status = 'active' WHERE id = %s", (cid,))
 
+                    # a second screening opinion orders the review; it is stored as repeats, never as a label
+                    from panoptibot.observer import facts as F
+                    out = await OI.second_opinion(conn, FakeModel(), root, WEEK, await F.load(conn, TZ))
+                    self.assertGreaterEqual(out["screened_again"], 1)
+                    again = [c for c in OI.load_issue(root, WEEK)["candidates"] if c.get("screen_repeats")]
+                    self.assertTrue(again and all(c["screen_repeats"] == [True, True] for c in again))
+                    self.assertFalse(OI.load_issue(root, WEEK).get("review_notes", [])[1:])   # no labels were added
+
                     base = OI.snapshot(root, "b1")                         # a frozen baseline of the drafts
                     with self.assertRaises(ValueError):
                         OI.snapshot(root, "b1")
@@ -192,6 +204,9 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                                        " content_state = 'deleted' WHERE id = %s", (focal[3],))
                     self.assertEqual(await OI.refresh_all(conn, root), 2)          # the drafts and the baseline
                     self.assertNotIn("a synthetic saga", (base / WEEK / "issue.json").read_text())
+                    self.assertIn("Frozen copy", (base / WEEK / "review.html").read_text())
+                    self.assertNotIn("<script>", (base / WEEK / "review.html").read_text())
+                    self.assertIn("baselines/b1/" + WEEK, (root / "index.html").read_text())
                     after = OI.load_issue(root, WEEK)
                     sec = next(s for s in after["text"]["sections"] if s["item"] == f"conv:{cid}")
                     self.assertTrue(sec["withdrawn"])

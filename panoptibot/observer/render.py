@@ -152,40 +152,104 @@ font:13px -apple-system,'Segoe UI',Roboto,sans-serif;z-index:1}
 """
 
 # The reviewer's marks live in the browser (localStorage) until saved as a file, which
-# `panoptibot-analysis observer notes --week W --file F --who NAME` stores with the issue as labels.
+# `panoptibot-analysis notes --file F --who NAME` stores as labels (with the issue, or beside the report).
 REVIEW_JS = """
-const W=document.body.dataset.week,K='pb-review-'+W;
-function collect(){const o={week:W,sections:{},screen:{}};document.querySelectorAll('fieldset[data-item]').forEach(f=>{
+const B=document.body.dataset,ID=B.week||B.page,K='pb-review-'+ID;
+function collect(){const o=B.week?{week:B.week}:{page:B.page};document.querySelectorAll('fieldset[data-item]').forEach(f=>{
 const r={};f.querySelectorAll('[data-f]').forEach(e=>{const v=e.type=='checkbox'?e.checked:e.type=='radio'?
 (e.checked?e.value:undefined):e.value;if(v!==undefined&&v!==''&&v!==false)r[e.dataset.f]=v});
-if(Object.keys(r).length)o[f.dataset.kind][f.dataset.item]=r});return o}
-function save(){localStorage.setItem(K,JSON.stringify(collect()));const o=collect();document.getElementById('count')
-.textContent=Object.keys(o.sections).length+' sections and '+Object.keys(o.screen).length+' screen decisions marked'}
+if(Object.keys(r).length)(o[f.dataset.kind]=o[f.dataset.kind]||{})[f.dataset.item]=r});return o}
+function save(){const o=collect();localStorage.setItem(K,JSON.stringify(o));let n=0;for(const k in o)if(typeof o[k]==
+'object')n+=Object.keys(o[k]).length;document.getElementById('count').textContent=n+' marked'}
 function restore(){const o=JSON.parse(localStorage.getItem(K)||'null');if(!o)return;document.querySelectorAll(
 'fieldset[data-item]').forEach(f=>{const r=(o[f.dataset.kind]||{})[f.dataset.item]||{};f.querySelectorAll('[data-f]')
 .forEach(e=>{const v=r[e.dataset.f];if(v===undefined)return;if(e.type=='checkbox')e.checked=v;else if(e.type=='radio')
 e.checked=e.value==v;else e.value=v})})}
 function download(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(collect(),
-null,1)],{type:'application/json'}));a.download='review-notes-'+W+'.json';a.click()}
+null,1)],{type:'application/json'}));a.download='review-notes-'+ID+'.json';a.click()}
 document.addEventListener('change',save);document.addEventListener('input',save);restore();save();
 """
+MILD = {"conflict_between_members", "humiliation", "personal_disclosure", "romance_or_sexual", "private_details",
+        "other_sensitive"}            # judgement calls, where an over-cautious screen is likeliest
+CUES = {"superlative or total": r"\b(most|least|biggest|largest|longest|record|every(one|body)|no one|nobody|only|"
+                                r"never|always|entire)\b",
+        "number in words": r"\b(two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|hundred|thousand|dozen|"
+                           r"twice|half|double|triple|several)\b",
+        "cause or sequence": r"\b(because|so that|which is why|led to|caused|thanks to|as a result|prompted|after which)\b",
+        "history": r"\b(again|first time|since|ever|once more|revived|back in|anniversary|no longer)\b",
+        "who did what to whom": r"\b(replied|ignored|agreed|argued|insisted|accused|defended|interrupted|started|won|lost)\b"}
+
+
+def cues(body: str) -> list[str]:
+    """Kinds of claim in a section that the verifier cannot check: where a reader should look first."""
+    plain = re.sub(r"[\"\u201c][^\"\u201d]*[\"\u201d]", " ", body)
+    return [k for k, rx in CUES.items() if re.search(rx, plain, re.I)]
+
+
+def savebar(rid: str, back: str = "index.html") -> str:
+    return (f'<div class="savebar">Review marks are kept in this browser: <span id="count"></span> · '
+            f'<button onclick="download()">save review notes as a file</button> · then <code>panoptibot-analysis '
+            f'notes --file review-notes-{E(rid)}.json --who NAME</code> on the GPU host · '
+            f'<a href="{back}">index</a></div>')
+
+
+def _radios(name: str, field: str, values: list[str]) -> str:
+    return "".join(f'<label><input type="radio" name="{name}" data-f="{field}" value="{v}"> {v.replace("_", " ")}'
+                   f'</label> ' for v in values)
+
+
+def _opts(vals: list[str]) -> str:
+    return "<option></option>" + "".join(f"<option>{v}</option>" for v in vals)
+
+
+def _check(field: str, label: str) -> str:
+    return f'<label><input type="checkbox" data-f="{field}"> {label}</label> '
 
 
 def _review_controls(key: str, n: int, week: str) -> str:
-    k = E(key)
-    radios = "".join(f'<label><input type="radio" name="v{n}" data-f="verdict" value="{v}"> {v}</label> '
-                     for v in ("keep", "drop", "edit"))
-    opts = lambda vals: "<option></option>" + "".join(f"<option>{v}</option>" for v in vals)
-    return (f'<fieldset class="review" data-kind="sections" data-item="{k}">{radios}· funny '
-            f'<select data-f="funny">{opts(["0", "1", "2", "3"])}</select> · accurate '
-            f'<select data-f="accurate">{opts(["yes", "no", "unsure"])}</select> · <label><input type="checkbox" '
-            f'data-f="sensitive_missed"> should not be featured (the screen missed it)</label>'
+    return (f'<fieldset class="review" data-kind="sections" data-item="{E(key)}">{_radios(f"v{n}", "verdict", ["keep", "drop", "edit"])}'
+            f'· funny <select data-f="funny">{_opts(["0", "1", "2", "3"])}</select> · accurate '
+            f'<select data-f="accurate">{_opts(["yes", "no", "unsure"])}</select><br>'
+            f'{_check("uninteresting", "uninteresting")}{_check("repetitive", "repeats earlier issues")}'
+            f'{_check("misinterpreted", "facts right, interpretation wrong")}'
+            f'{_check("sensitive_missed", "should not be featured (the screen missed it)")}'
             f'<textarea data-f="note" placeholder="note (what is wrong, what would be better)"></textarea>'
             f'<details><summary>commands</summary><code>panoptibot-analysis observer drop|regenerate --week {E(week)} '
             f'--item {E(repr(key))} --note "..."</code></details></fieldset>')
 
 
-def review_html(issue: dict, png: dict[str, bytes]) -> str:
+def _label(c: dict) -> str:
+    return E(str(c["values"].get("title") or c["values"].get("term") or c["key"]))
+
+
+def screen_priority(c: dict) -> tuple[float, list[str]]:
+    """Which screened-out candidates a reviewer should see first, and why: a second screening that disagreed,
+    only judgement-call categories, a single category."""
+    why, score = [], 0.0
+    reps = c.get("screen_repeats") or []
+    if any(reps):
+        why.append(f"a second screening found it publishable ({sum(reps)} of {len(reps)})")
+        score += 2 * sum(reps)
+    cats = set((c.get("screen") or {}).get("categories") or [])
+    if cats and cats <= MILD:
+        why.append("judgement-call categories only")
+        score += 1
+    if len(cats) == 1:
+        score += 0.5
+    return score + min(c["values"].get("messages", 0), 300) / 1000, why
+
+
+def near_misses(issue: dict, n: int = 8) -> list[dict]:
+    """Publishable candidates the selection passed over that came closest: incidents the editor's read liked, then
+    facts cut by a budget rather than the floor."""
+    out = [c for c in issue["candidates"] if not c["selected"] and not c["why_not"].startswith(("sensitive", "evidence"))
+           and ((c["kind"] == "incident" and (c.get("read") or {}).get("entertainment", 0) >= 1)
+                or (c["kind"] != "incident" and c["score"] > 0 and "enough" in c["why_not"]))]
+    return sorted(out, key=lambda c: -c["score"])[:n]
+
+
+def review_html(issue: dict, png: dict[str, bytes], frozen: str = "") -> str:
+    """The review page; `frozen` names a baseline or variant, which is shown read-only (no marks to save)."""
     cands = {c["key"]: c for c in issue["candidates"]}
     img = lambda n: (f'<img class="chart" alt="{E(n)}" src="data:image/png;base64,'
                      f'{base64.b64encode(png[n]).decode()}">' if n in png else "")
@@ -195,8 +259,14 @@ def review_html(issue: dict, png: dict[str, bytes]) -> str:
                                      "method": "Volume and clock facts.", "lines": []}
         badge = ('<span class="badge">dropped by editor</span>' if s.get("dropped") else
                  '<span class="badge">ok</span>' if s.get("ok") else '<span class="badge bad">failed checks</span>')
+        reps = c.get("screen_repeats") or []
+        if reps and not all(reps):
+            badge += f'<span class="badge bad">a second screening said not publishable ({reps.count(False)} of {len(reps)})</span>'
+        look = cues(s.get("body") or "")
         problems = "".join(f"<div class='problems'>attempt {k + 1}: {E('; '.join(p))}</div>"
                            for k, p in enumerate(s.get("problems", [])) if p)
+        if look:
+            problems += f"<div class='meta'>check first, the verifier cannot: {E(', '.join(look))}</div>"
         charts_here = img("days.png") + img("clock.png") if s["item"] == "ledger" else ""
         if c.get("kind", "").startswith("lore") and s["item"] == issue.get("first_term_key"):
             charts_here += img("terms.png")
@@ -205,38 +275,59 @@ def review_html(issue: dict, png: dict[str, bytes]) -> str:
 {problems}{_review_controls(s['item'], len(rows), issue['week'])}</div>
 <div class="ev">{_evidence(c, issue)}</div></div>""")
     left_out = "".join(
-        f"<tr><td>{E(c['kind'])}</td><td>{E(str(c['values'].get('title') or c['values'].get('term') or c['key']))}</td>"
+        f"<tr><td>{E(c['kind'])}</td><td>{_label(c)}</td>"
         f"<td>{c['score']:.2f}</td><td>{E(c['why_not'])}</td></tr>"
         for c in sorted(issue["candidates"], key=lambda c: -c["score"]) if not c["selected"])
-    screened = [c for c in sorted(issue["candidates"], key=lambda c: c["key"]) if c["why_not"].startswith("sensitive")]
-    screened_html = "".join(
-        f"""<div class="row"><div><div class="meta">{E(c['kind'])} · {E(str(c['values'].get('title') or
-c['values'].get('term') or c['key']))}</div><fieldset class="review" data-kind="screen" data-item="{E(c['key'])}">
-<label><input type="radio" name="s{k}" data-f="screen" value="right"> right to keep out</label>
-<label><input type="radio" name="s{k}" data-f="screen" value="wrong"> wrong: fine to feature</label>
+    screened = sorted((c for c in issue["candidates"] if c["why_not"].startswith("sensitive")),
+                      key=lambda c: -screen_priority(c)[0])
+
+    def screen_row(k: int, c: dict) -> str:
+        why = screen_priority(c)[1]
+        return f"""<div class="row"><div><div class="meta">{E(c['kind'])} · {_label(c)} ·
+{E(', '.join((c.get('screen') or {}).get('categories') or []))}{' · ' + E('; '.join(why)) if why else ''}</div>
+<fieldset class="review" data-kind="screen" data-item="{E(c['key'])}">{_radios(f"s{k}", "screen", ["right", "wrong"])}
+<span class="meta">(right to keep out / wrong: fine to feature)</span>
 <textarea data-f="note" placeholder="note"></textarea></fieldset></div>
 <div class="ev"><details><summary>show what the screen saw</summary>{_evidence(c, issue)}</details></div></div>"""
-        for k, c in enumerate(screened))
-    review_log = [f"{n['at']} notes by {n['by']}: {len(n.get('sections', {}))} sections, "
-                  f"{len(n.get('screen', {}))} screen decisions" for n in issue.get("review_notes", [])]
+    first, rest = screened[:10], screened[10:]
+    screened_html = "".join(screen_row(k, c) for k, c in enumerate(first)) + (
+        f"<details><summary>the other {len(rest)}, if you have time</summary>"
+        + "".join(screen_row(k + 10, c) for k, c in enumerate(rest)) + "</details>" if rest else "")
+    misses = near_misses(issue)
+    misses_html = "".join(f"""<div class="row"><div><div class="meta">{E(c['kind'])} · {_label(c)} · score
+{c['score']:.2f} · {E(c['why_not'] or 'not chosen')}</div><fieldset class="review" data-kind="left_out" data-item="{E(c['key'])}">
+{_check("should_include", "should have been in this issue")}<textarea data-f="note" placeholder="note"></textarea>
+</fieldset></div><div class="ev"><details><summary>evidence</summary>{_evidence(c, issue)}</details></div></div>"""
+                          for c in misses)
+    whole = (f'<fieldset class="review" data-kind="issue" data-item="issue"><b>The issue as a whole</b> · captures the '
+             f'week <select data-f="captures_week">{_opts(["yes", "partly", "no"])}</select> · narrator '
+             f'<select data-f="narrator">{_opts(["0", "1", "2", "3"])}</select> · humour '
+             f'<select data-f="humour">{_opts(["0", "1", "2", "3"])}</select> · '
+             f'{_check("screen_too_aggressive", "the screen kept out too much")}'
+             f'<textarea data-f="missing" placeholder="incidents worth including that are not here at all (a few words '
+             f'each is enough)"></textarea><textarea data-f="note" placeholder="anything else"></textarea></fieldset>')
+    review_log = [f"{n['at']} notes by {n['by']}: " + ", ".join(f"{len(v)} {k}" for k, v in n.items()
+                                                                if isinstance(v, dict)) for n in issue.get("review_notes", [])]
     p = issue["provenance"]
     t = issue["text"]
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Weekly Observer {E(issue['week'])} (private draft)</title>
-<style>{CSS}</style></head><body data-week="{E(issue['week'])}"><div class="savebar">Review marks are kept in this
-browser: <span id="count"></span> · <button onclick="download()">save review notes as a file</button> · then
-<code>panoptibot-analysis observer notes --week {E(issue['week'])} --file review-notes-{E(issue['week'])}.json
---who NAME</code> on the GPU host · <a href="../index.html">index</a></div>
+<style>{CSS}{'fieldset.review{display:none}' if frozen else ''}</style></head><body data-week="{E(issue['week'])}">
+{f'<div class="savebar">Frozen copy: {E(frozen)}. Read-only; review the current drafts from the index.</div>' if frozen
+ else savebar(issue['week'], '../index.html')}
 <header><div class="kicker">The Weekly Observer · {E(issue['week'])} · private draft,
 status: {E(issue['status'])}</div><h1>{E(t.get('headline') or '(no headline)')}</h1>
 <div class="meta">{E(issue['range'])} · {issue['summary']['selected']} items from {issue['summary']['candidates']}
 candidates · {issue['summary']['screened_out']} kept out by the sensitivity screen{' · a quiet week' if issue['summary']['quiet'] else ''}
-· model {E(p['model'])} · prompts {E(p['prompt_sha'])} · code {E(p['code'][:12])}</div></header><main>
+· model {E(p['model'])} · prompts {E(p['prompt_sha'])} · code {E(p['code'][:12])}</div>
+<div class="meta">Every mark is optional; an unmarked item is not taken as approval.</div>{whole}</header><main>
 {''.join(rows)}
 {f'<p><em>{E(t["closing"])}</em></p>' if t.get('closing') else ''}
 <h2 style="margin-top:28px">Kept out by the sensitivity screen ({len(screened)})</h2><p class="meta">Each was judged
-not publishable by the local model. Mark whether it was right, so the screen can be measured against you. Collapsed
-because some of it is sensitive by design.</p>{screened_html}
+not publishable by the local model. The ten most worth checking come first (a second screening disagreed, only
+judgement-call categories, or a single category). Collapsed because some of it is sensitive by design.</p>{screened_html}
+<h2 style="margin-top:28px">Near misses ({len(misses)})</h2><p class="meta">Publishable material the selection passed
+over that came closest. Tick what should have been in.</p>{misses_html}
 <h2 style="margin-top:28px">Considered and left out</h2><table class="cands"><tr><th>kind</th><th>what</th><th>score</th>
 <th>why</th></tr>{left_out}</table>
 <h2 style="margin-top:28px">Coverage and method</h2><div class="ev"><p>{E(issue['coverage'])}</p>
@@ -245,7 +336,7 @@ earlier issues, diversity, a floor). The sensitivity screen and the entertainmen
 human review. Every number, quotation and name in a passing section was checked against its item.</p>
 <p>Timings: {E(str(p.get('seconds')))} · LLM usage: {E(str(p.get('usage')))}</p></div>
 <h2 style="margin-top:28px">Review log</h2><div class="ev">{''.join(f"<div>{E(x)}</div>" for x in issue.get('log', []) + review_log) or 'none yet'}</div>
-</main><script>{REVIEW_JS}</script></body></html>"""
+</main>{'' if frozen else f'<script>{REVIEW_JS}</script>'}</body></html>"""
 
 
 def _evidence(c: dict, issue: dict) -> str:
@@ -276,7 +367,8 @@ def _evidence(c: dict, issue: dict) -> str:
                f"struck: not to be quoted)</summary>{lines}</details>" if lines else ""))
 
 
-def index_html(issues: list[dict], reports: dict[str, bool]) -> str:
+def index_html(issues: list[dict], reports: dict[str, bool], frozen: list[tuple[str, list[str]]] = (),
+               report_notes: dict[str, int] | None = None) -> str:
     """The private review index: every draft issue with its state, and the analytical reports."""
     rows = "".join(
         f"<tr><td><a href='{E(i['week'])}/review.html'>{E(i['week'])}</a></td><td>{E(i['text'].get('headline') or '')}"
@@ -287,8 +379,13 @@ def index_html(issues: list[dict], reports: dict[str, bool]) -> str:
              "chronicle.html": "Chronicle: what mattered against what was loud, and the evidence for each",
              "atlas.html": "Culture Atlas: who talks to whom, normalised by activity, and changes per member",
              "../audit_probe/cases.html": "Audit probe: representative proposed splits, shown in context"}
-    links = "".join(f"<li><a href='{E(n)}'>{E(about[n])}</a></li>" if ok else f"<li>{E(about[n])} (not built)</li>"
-                    for n, ok in reports.items())
+    report_notes = report_notes or {}
+    page_of = lambda n: n.removesuffix(".html")   # noqa: E731
+    links = "".join((f"<li><a href='{E(n)}'>{E(about[n])}</a>"
+                     + (f" · review notes stored: {report_notes[page_of(n)]}" if report_notes.get(page_of(n)) else "")
+                     + "</li>") if ok else f"<li>{E(about[n])} (not built)</li>" for n, ok in reports.items())
+    frozen_html = "".join(f"<li>{E(f)}: " + " ".join(f"<a href='{E(f)}/{E(w)}/review.html'>{E(w)}</a>" for w in weeks)
+                          + "</li>" for f, weeks in frozen)
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Panoptibot private review</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>{CSS}</style></head><body><header>
 <div class="kicker">Panoptibot · private review index · contains message text: keep on authorized machines</div>
@@ -296,4 +393,6 @@ def index_html(issues: list[dict], reports: dict[str, bool]) -> str:
 every section, review marks you can save as a file, and the commands to drop, regenerate or edit a section.</div>
 </header><main><h2 style="margin-top:20px">The Weekly Observer, private drafts</h2><table class="cands"><tr><th>week</th>
 <th>headline</th><th>status</th><th>sections passing</th><th>kept out by the screen</th><th>review notes</th></tr>
-{rows}</table><h2 style="margin-top:28px">Reports</h2><ul class="meta">{links}</ul></main></body></html>"""
+{rows}</table><h2 style="margin-top:28px">Reports</h2><ul class="meta">{links}</ul>
+<h2 style="margin-top:28px">Frozen baselines and variants (read-only)</h2><ul class="meta">{frozen_html or '<li>none</li>'}
+</ul></main></body></html>"""

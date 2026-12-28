@@ -159,7 +159,7 @@ async def refresh(conn: psycopg.AsyncConnection, root: Path, issue: dict) -> dic
                 s.update(heading="", body="", ok=False, withdrawn=True)
         issue["selected"] = [x for x in issue["selected"] if x["key"] not in withdrawn]
         for n in issue.get("review_notes", []):        # a note may describe the withdrawn material
-            for part in ("sections", "screen"):
+            for part in ("sections", "screen", "left_out"):
                 n[part] = {k: v for k, v in n.get(part, {}).items() if k not in withdrawn}
         issue["log"].append(f"{_now()} withdrew {len(withdrawn)} items whose evidence left the views")
         if issue["status"] == "approved":
@@ -178,7 +178,8 @@ async def refresh(conn: psycopg.AsyncConnection, root: Path, issue: dict) -> dic
     d = _dir(root, issue["week"])
     _write(d / "issue.json", json.dumps(issue, ensure_ascii=False, indent=1, default=str))
     png = {p.name: p.read_bytes() for p in d.glob("*.png")}
-    _write(d / "review.html", RD.review_html(issue, png))
+    frozen = f"{root.parent.name[:-1]} {root.name}" if root.parent.name in ("baselines", "variants") else ""
+    _write(d / "review.html", RD.review_html(issue, png, frozen))
     _write(d / "discord.md", "\n\n---\n\n".join(RD.discord_messages(issue)))
     write_index(root)
     return issue
@@ -189,7 +190,13 @@ def write_index(root: Path) -> None:
     issues = [load_issue(root, p.name) for p in sorted(root.iterdir()) if (p / "issue.json").exists()]
     reports = {n: (root / n).exists() for n in ("lore.html", "chronicle.html", "atlas.html")}
     reports["../audit_probe/cases.html"] = (root.parent / "audit_probe" / "cases.html").exists()
-    _write(root / "index.html", RD.index_html(issues, reports))
+    if root.parent.name in ("baselines", "variants"):
+        return                       # the index lives with the drafts only
+    from panoptibot.observer import review as RV
+    frozen = [(f"{s.parent.name}/{s.name}", [p.name for p in sorted(s.iterdir()) if (p / "issue.json").exists()])
+              for s in stores(root)[1:]]
+    _write(root / "index.html", RD.index_html(issues, reports, frozen,
+                                              {p: len(RV.load(root, p)) for p in ("lore", "chronicle", "atlas")}))
 
 
 def stores(root: Path) -> list[Path]:
@@ -276,20 +283,51 @@ async def edit(conn, root: Path, label: str, key: str, heading: str | None, body
 
 
 async def notes(conn, root: Path, label: str, data: dict, who: str) -> dict:
-    """Store a reviewer's marks from the review page (verdict, funny, accurate, screen missed it, notes; and right or
-    wrong for each screened-out candidate) as labels with the issue. Keys the issue does not have are ignored."""
+    """Store a reviewer's marks from the review page as labels with the issue: per section (verdict, funny,
+    accurate, uninteresting, repetitive, misinterpreted, missed by the screen, note), per screened-out candidate
+    (right or wrong), per near miss (should have been in), and for the issue as a whole (captures the week,
+    narrator, humour, screen too aggressive, missing incidents). Keys the issue does not have are ignored; nothing
+    unmarked is recorded."""
     issue = load_issue(root, label)
     if data.get("week") != label:
         raise ValueError(f"these notes are for {data.get('week')!r}, not {label}")
     sections = {s["item"] for s in issue["text"]["sections"]}
-    screened = {c["key"] for c in issue["candidates"] if c["why_not"].startswith("sensitive")}
-    entry = {"by": who, "at": _now(),
-             "sections": {k: v for k, v in (data.get("sections") or {}).items() if k in sections},
-             "screen": {k: v for k, v in (data.get("screen") or {}).items() if k in screened}}
+    valid = {"sections": sections,
+             "screen": {c["key"] for c in issue["candidates"] if c["why_not"].startswith("sensitive")},
+             "left_out": {c["key"] for c in issue["candidates"] if not c["selected"]},
+             "issue": {"issue"}}
+    entry = {"by": who, "at": _now(), **{part: {k: v for k, v in (data.get(part) or {}).items() if k in keys}
+                                         for part, keys in valid.items()}}
     issue.setdefault("review_notes", []).append(entry)
-    issue["log"].append(f"{_now()} review notes from {who}: {len(entry['sections'])} sections, "
-                        f"{len(entry['screen'])} screen decisions")
+    issue["log"].append(f"{_now()} review notes from {who}: " + ", ".join(f"{len(entry[p])} {p}" for p in valid))
     return await refresh(conn, root, issue)
+
+
+async def second_opinion(conn, model, root: Path, label: str, h: F.History, repeats: int = 2) -> dict:
+    """Screen again, sampled (temperature 0.7, with thinking), the candidates whose screening a reviewer most needs
+    to check: every one kept out, and every selected one with quotable lines. The answers are stored as
+    `screen_repeats` (publishable or not, failures left out) to order the review: where the screen disagrees with
+    itself is where it is uncertain. A model's second opinion, never a label, and it changes no selection."""
+    import asyncio
+    from dataclasses import fields
+    issue = load_issue(root, label)
+    names = {f.name for f in fields(ED.Candidate)}
+    ctx = context_of(h)
+    todo = [c for c in issue["candidates"] if c["lines"] and (c["why_not"].startswith("sensitive") or c["selected"])]
+
+    async def one(c: dict) -> None:
+        lines = ED.numbered(ctx(ED.Candidate(**{k: v for k, v in c.items() if k in names})))
+        outs = await asyncio.gather(*(model.json(ED.SCREEN_PROMPT.format(lines=lines), ED.SCREEN_SCHEMA, think=True,
+                                                 max_tokens=3000, temperature=0.7) for _ in range(repeats)))
+        c["screen_repeats"] = [o["publishable"] for o in outs if isinstance(o, dict)
+                               and isinstance(o.get("publishable"), bool)]
+    await asyncio.gather(*map(one, todo))
+    issue["log"].append(f"{_now()} second screening opinion on {len(todo)} candidates ({repeats} samples each)")
+    await refresh(conn, root, issue)
+    reps = [c for c in todo if c.get("screen_repeats")]
+    return {"week": label, "screened_again": len(todo),
+            "kept_out_but_publishable_in_a_repeat": sum(1 for c in reps if not c["selected"] and any(c["screen_repeats"])),
+            "selected_but_not_publishable_in_a_repeat": sum(1 for c in reps if c["selected"] and not all(c["screen_repeats"]))}
 
 
 async def approve(conn, root: Path, label: str, who: str) -> dict:
