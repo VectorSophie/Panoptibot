@@ -33,7 +33,8 @@ from panoptibot.observer import lore as L
 
 RELATION_WEIGHT = {"continues": 1.0, "references": 1.5, "recurring_topic": 0.5}
 UNCOMMON = 10 ** (3 - 9)        # general frequency below Zipf 3: a word the server could plausibly have coined
-HORIZON = timedelta(days=14)    # inside the relation window (30 days), so every kind of evidence can occur in it
+HORIZON = timedelta(days=14)
+SLEEPER_EVIDENCE = 2            # pieces (relations, replies in, expressions): one model-judged relation is too thin    # inside the relation window (30 days), so every kind of evidence can occur in it
 
 
 @dataclass
@@ -54,14 +55,18 @@ class Event:
 
 def mark_sleepers(events: list[Event]) -> None:
     """Quiet at the time (prominence at most 0.5) and in the top tenth of significance among conversations with any
-    later evidence and a complete horizon. Relative, so the bar rises as the history and its evidence grow."""
+    later evidence and a complete horizon, with at least SLEEPER_EVIDENCE independent pieces of evidence (on
+    2026-12-28 every candidate rested on a single judged relation). Relative, so the bar rises as the history and
+    its evidence grow."""
     eligible = [e for e in events if e.kind == "conversation" and e.horizon_complete]
     sig = sorted(e.significance for e in eligible if e.significance > 0)
     if not sig:
         return
     bar = sig[int(0.9 * (len(sig) - 1))]
     for e in eligible:
-        e.sleeper = e.prominence <= 0.5 and e.significance >= bar > 0
+        pieces = sum(len(e.evidence.get(k, [])) for k in ("later_relations", "replies_in_from_later",
+                                                           "lore_first_observed_here"))
+        e.sleeper = e.prominence <= 0.5 and e.significance >= bar > 0 and pieces >= SLEEPER_EVIDENCE
 
 
 async def conversations(conn: psycopg.AsyncConnection, h: F.History, counts: L.Counts, asof: datetime) -> list[Event]:

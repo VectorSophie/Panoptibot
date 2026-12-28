@@ -228,6 +228,17 @@ class ChronicleTest(unittest.IsolatedAsyncioTestCase):
             snap = C.snapshot(list(later.values()), t0, C.snapshot(list(before.values()), t0, None))
             self.assertEqual([c["key"] for c in snap["changed"]], [f"conv:{convs[0]}"])
 
+    def test_a_sleeper_needs_two_pieces_of_evidence(self) -> None:
+        from panoptibot.observer import chronicle as C
+        at = datetime(2026, 3, 2, tzinfo=UTC)
+        thin = {"later_relations": [{"kind": "references"}], "replies_in_from_later": [], "lore_first_observed_here": []}
+        thick = dict(thin, replies_in_from_later=[5])
+        events = [C.Event("conv:1", "conversation", at, None, "general", [], 0.2, 1.0, thin),
+                  C.Event("conv:2", "conversation", at, None, "general", [], 0.2, 1.0, thick),
+                  C.Event("conv:3", "conversation", at, None, "general", [], 0.9, 0.5, thin)]
+        C.mark_sleepers(events)
+        self.assertEqual([e.sleeper for e in events], [False, True, False])
+
     def test_spearman(self) -> None:
         from panoptibot.observer import chronicle as C
         self.assertAlmostEqual(C.spearman([1, 2, 3, 4], [10, 20, 30, 40]), 1.0)
