@@ -157,7 +157,8 @@ async def write(model, week: str, items: list[dict], earlier: list[str], member_
                                  items=json.dumps(items, ensure_ascii=False, indent=1))
     calls: list[dict] = []           # finish reasons and counts only, for diagnosing short or failed replies
     out = None
-    for think, max_tokens in ((True, 12000), (False, 6000)):  # e.g. thinking ran out of tokens: once more without it
+    # thinking used 8,300 to 12,000 tokens on the 2026-12-28 probe, so 12,000 cut 2 of 8 replies short
+    for think, max_tokens in ((True, 24000), (False, 6000)):  # if thinking still runs out: once more without it
         info: dict = {"think": think}
         out = await model.json(prompt, ISSUE_SCHEMA, think=think, max_tokens=max_tokens, temperature=0.7, info=info)
         info["valid"] = isinstance(out, dict)
