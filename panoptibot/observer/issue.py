@@ -164,6 +164,17 @@ async def refresh(conn: psycopg.AsyncConnection, root: Path, issue: dict) -> dic
         issue["log"].append(f"{_now()} withdrew {len(withdrawn)} items whose evidence left the views")
         if issue["status"] == "approved":
             issue["status"] = "draft"
+    # a rebuild (for example a seam of the historical expansion) may retire a conversation an item names: record its
+    # successors from lineage, keeping the key, so review notes stay attached
+    convs = sorted({c["conversations"][0] for c in issue["candidates"] if c["kind"] == "incident" and c["conversations"]})
+    if convs:
+        moved = dict(await (await conn.execute(
+            "SELECT l.predecessor_id, array_agg(DISTINCT l.conversation_id) FROM analysis.lineage l"
+            " JOIN analysis.conversations c ON c.id = l.predecessor_id AND c.status = 'retired'"
+            " WHERE l.predecessor_id = ANY(%s) GROUP BY 1", (convs,))).fetchall())
+        for c in issue["candidates"]:
+            if c["kind"] == "incident" and c["conversations"] and c["conversations"][0] in moved:
+                c["conversation_now"] = sorted(moved[c["conversations"][0]])
     d = _dir(root, issue["week"])
     _write(d / "issue.json", json.dumps(issue, ensure_ascii=False, indent=1, default=str))
     png = {p.name: p.read_bytes() for p in d.glob("*.png")}

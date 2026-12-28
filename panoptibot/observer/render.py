@@ -268,6 +268,8 @@ def _evidence(c: dict, issue: dict) -> str:
     if c.get("score"):
         extra += f"<tr><td>score</td><td>{c['score']:.2f}</td></tr>"
     convs = ", ".join(str(x) for x in c.get("conversations", []))
+    if c.get("conversation_now"):
+        convs += " (since rebuilt into " + ", ".join(map(str, c["conversation_now"])) + ")"
     return (f"<div class='meta'>{E(c.get('kind', ''))} · {E(c['key'])}{' · conversations ' + convs if convs else ''}</div>"
             f"<table>{vals}{extra}<tr><td>method</td><td>{E(c.get('method', ''))}</td></tr></table>"
             + (f"<details><summary>{len(c.get('lines', []))} lines shown to the models (blue: chosen to quote, "

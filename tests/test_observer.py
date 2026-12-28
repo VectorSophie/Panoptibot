@@ -170,6 +170,18 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(stat.S_IMODE(os.stat(root / "index.html").st_mode), 0o600)
                     self.assertIn("save review notes", (root / WEEK / "review.html").read_text())
 
+                    # a rebuild retires the incident's conversation: the draft records its successor, key unchanged
+                    (succ,), = await (await conn.execute("INSERT INTO analysis.conversations (container_id) VALUES (1)"
+                                                         " RETURNING id")).fetchall()
+                    await conn.execute("UPDATE analysis.conversations SET status = 'retired' WHERE id = %s", (cid,))
+                    await conn.execute("INSERT INTO analysis.runs (kind, code_version) VALUES ('rebuild', 'x')")
+                    await conn.execute("INSERT INTO analysis.lineage (conversation_id, predecessor_id, kind, run_id)"
+                                       " SELECT %s, %s, 'rebuild', max(id) FROM analysis.runs", (succ, cid))
+                    await OI.refresh_all(conn, root)
+                    moved = next(c for c in OI.load_issue(root, WEEK)["candidates"] if c["key"] == f"conv:{cid}")
+                    self.assertEqual(moved["conversation_now"], [succ])
+                    await conn.execute("UPDATE analysis.conversations SET status = 'active' WHERE id = %s", (cid,))
+
                     base = OI.snapshot(root, "b1")                         # a frozen baseline of the drafts
                     with self.assertRaises(ValueError):
                         OI.snapshot(root, "b1")
