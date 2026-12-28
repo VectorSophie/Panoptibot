@@ -89,23 +89,26 @@ async def connect(url: str, attempts: int = 5) -> psycopg.AsyncConnection:
             await asyncio.sleep(5 * 2 ** attempt)
 
 
-async def _streams(url: str, llm: LLM, run_id: int, tally: P.Tally, containers: list[int], phase: str,
-                   deadline: float) -> list[int]:
-    """Stream containers concurrently, one connection each; returns those not finished by the deadline."""
+async def _streams(url: str, llm: LLM, run_id: int, tally: P.Tally, containers: list, phase: str,
+                   deadline: float) -> list:
+    """Stream containers concurrently, one connection each; returns those not finished by the deadline. An item may
+    be (container, (lo, hi)): one lane of a phase B stage."""
     sem = asyncio.Semaphore(int(env("CONTAINER_CONCURRENCY", "4")))
 
-    async def one(container: int) -> int | None:
+    async def one(item):
+        container, lane = item if isinstance(item, tuple) else (item, None)
         async with sem:
             if time.monotonic() > deadline:
-                return container
+                return item
             try:
                 async with await connect(url) as conn:
-                    done = await P.stream(conn, llm, run_id, container, tally, phase=phase, deadline=deadline)
-                    return None if done else container
+                    done = await P.stream(conn, llm, run_id, container, tally, phase=phase, deadline=deadline,
+                                          lane=lane)
+                    return None if done else item
             except psycopg.OperationalError as exc:  # its cursor is committed per message: the next run resumes it
                 tally.counts["containers_failed"] += 1
                 print(f"container stream failed, left for the next run: {type(exc).__name__}", file=sys.stderr)
-                return container
+                return item
 
     return [c for c in await asyncio.gather(*map(one, containers)) if c is not None]
 
@@ -147,7 +150,18 @@ async def backfill_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
             if f is not None:
                 floors[c] = f
         ready_b = [c for c in ready_b if c in floors]
-    pending_b = await _streams(url, llm, run_id, tally, ready_b, "b", deadline)
+    bounds = {c: await P.lane_bounds(conn, c, args.from_date) for c in ready_b} if args.from_date else {}
+    work = [(c, b) for c in ready_b if len(bounds.get(c, [])) > 1 for b in bounds[c]]   # lanes first: they bound it
+    work += [c for c in ready_b if len(bounds.get(c, [])) <= 1]
+    left = await _streams(url, llm, run_id, tally, work, "b", deadline)
+    pending_b = sorted({x[0] if isinstance(x, tuple) else x for x in left})
+    lane_stats: dict[str, int] = {}
+    for c in [c for c in ready_b if len(bounds.get(c, [])) > 1 and c not in pending_b]:
+        if time.monotonic() > deadline:
+            pending_b.append(c)
+            continue
+        for k, v in (await P.finish_lanes(conn, llm, run_id, c, bounds[c], tally)).items():
+            lane_stats[k] = lane_stats.get(k, 0) + v
     seams, seam_stats = 0, {}
     for (c,) in await (await conn.execute(
             "SELECT container_id FROM analysis.containers WHERE container_id = ANY(%s) AND NOT backfill_complete",
@@ -162,6 +176,7 @@ async def backfill_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
         (containers,))).fetchone())[0]
     return {"containers": len(containers), "stage_from": args.from_date.date().isoformat() if args.from_date else "",
             "phase_a_pending": len(pending_a), "phase_b_pending": len(pending_b),
+            "lanes": sum(len(b) for b in bounds.values() if len(b) > 1), **lane_stats,
             "seams_rebuilt": seams, "backfill_incomplete": remaining} | seam_stats
 
 

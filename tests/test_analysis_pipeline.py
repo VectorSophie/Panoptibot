@@ -4,6 +4,7 @@ dialogue whose messages share its leading tag ("a: ...") and starts a new one ot
 import json
 import time
 import unittest
+from unittest import mock
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -231,6 +232,32 @@ class PipelineTest(PipelineFixture):
         self.assertEqual(sorted(map(sorted, (await self.groups()).values())), [[1, 3, 4, 6, 7, 9], [2, 5], [8]])
         self.assertEqual(await rows(self.conn, "SELECT backfill_complete FROM analysis.containers"), [(True,)])
         self.assertIsNone(await P.stage_floor(self.conn, CHANNEL.id, BASE))
+
+    async def test_a_stage_in_parallel_lanes_matches_one_lane(self) -> None:
+        tags = ["a", "b", "a", "b", "a", "c", "a", "b", "c", "a", "b", "a"]
+        for mid, t in enumerate(tags, start=1):
+            await self.post(mid, f"{t}: m{mid}")
+        model = TagModel()
+        run_id = await S.begin_run(self.conn, "backfill", config={})
+        await P.start_container(self.conn, CHANNEL.id, BASE + timedelta(minutes=11))      # phase A from message 11
+        self.assertTrue(await P.stream(self.conn, model, run_id, CHANNEL.id, P.Tally()))
+        floor = await P.stage_floor(self.conn, CHANNEL.id, BASE)
+        with mock.patch.object(P, "LANE_MIN", 3), mock.patch.object(P, "LANE_DAYS", 3 / 1440):    # 3-minute lanes
+            bounds = await P.lane_bounds(self.conn, CHANNEL.id, BASE)
+        self.assertEqual(bounds, [(0, 2), (2, 5), (5, 8), (8, 10)])                         # cuts at fixed times
+        # the last lane first and one lane stopped half way: order and interruption do not matter
+        self.assertTrue(await P.stream(self.conn, model, run_id, CHANNEL.id, P.Tally(), phase="b", lane=bounds[3]))
+        self.assertFalse(await P.stream(self.conn, model, run_id, CHANNEL.id, P.Tally(), phase="b", lane=bounds[1],
+                                        deadline=0.0))
+        for b in bounds[:3]:
+            self.assertTrue(await P.stream(self.conn, model, run_id, CHANNEL.id, P.Tally(), phase="b", lane=b))
+        self.assertEqual(await rows(self.conn, "SELECT backfill_through FROM analysis.containers"), [(0,)])  # untouched
+        stats = await P.finish_lanes(self.conn, model, run_id, CHANNEL.id, bounds, P.Tally())
+        self.assertEqual(stats["lane_cuts_rebuilt"], 3)
+        await P.seam(self.conn, model, run_id, CHANNEL.id, P.Tally(), floor=floor)
+        by_tag = sorted(sorted(m for m, t in enumerate(tags, start=1) if t == x) for x in "abc")
+        self.assertEqual(sorted(map(sorted, (await self.groups()).values())), by_tag)        # stitched across the cuts
+        self.assertEqual(await rows(self.conn, "SELECT backfill_complete FROM analysis.containers"), [(True,)])
 
     async def test_nothing_starts_before_a_backfill(self) -> None:
         await self.post(1, "a: x")

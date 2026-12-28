@@ -25,6 +25,8 @@ RECONCILE_DAYS = 30
 REASON_DAYS = 30
 CHUNK = 1000          # targets fetched per query; state carries across chunks
 SEAM_REBUILD = 200    # phase A messages rebuilt when phase B reaches the seam
+LANE_MIN = 4000       # messages in a channel's stage window before it is split into lanes
+LANE_DAYS = 14        # lane length: cuts at fixed dates, so every night finds the same lanes
 CURSOR_SQL = {
     "a": "UPDATE analysis.containers SET assigned_through = GREATEST(assigned_through, %s), last_run_id = %s,"
          " updated_at = now() WHERE container_id = %s",
@@ -171,14 +173,22 @@ async def write(conn: psycopg.AsyncConnection, run_id: int, state: State, d: Dec
 
 
 async def stream(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int, container: int, tally: Tally, *,
-                 phase: str = "a", deadline: float | None = None) -> bool:
+                 phase: str = "a", deadline: float | None = None, lane: tuple[int, int] | None = None) -> bool:
     """Assign the container's messages after its cursor: phase "a" runs from the seam to the newest message, phase
     "b" (backfill of older history) from the oldest message up to the seam. Returns True when it reached the end,
-    False when it stopped at `deadline` (monotonic seconds); the cursor makes the next run continue."""
+    False when it stopped at `deadline` (monotonic seconds); the cursor makes the next run continue.
+    A `lane` (lo, hi] is one part of a phase B stage run in parallel with the others (lane_bounds): it starts after
+    the last message already assigned in it and never moves the container's cursor (finish_lanes does)."""
     cursor, back, seam = await (await conn.execute(
         "SELECT assigned_through, backfill_through, seam_id FROM analysis.containers WHERE container_id = %s",
         (container,))).fetchone()
-    if phase == "b":
+    cursor_container: int | None = container
+    if lane is not None:
+        ((cursor,),), upto, cursor_container = await (await conn.execute(
+            "SELECT COALESCE(max(a.message_id), %s) FROM analysis.assignments a JOIN v_messages m ON m.id = a.message_id"
+            " WHERE m.channel_id = %s AND a.message_id > %s AND a.message_id <= %s",
+            (lane[0], container, lane[0], lane[1]))).fetchall(), lane[1], None
+    elif phase == "b":
         cursor, upto = back, seam
     else:
         upto = None
@@ -196,7 +206,7 @@ async def stream(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int,
                 return False
             parent = await ensure_parent(conn, state, m)
             d = await A.assign(model, state, m, allm[i + 1:i + 1 + A.W_SUBS], member_names, parent)
-            tally.decision(d, await write(conn, run_id, state, d, cursor_container=container, phase=phase))
+            tally.decision(d, await write(conn, run_id, state, d, cursor_container=cursor_container, phase=phase))
         cursor = targets[-1].id
 
 
@@ -239,6 +249,49 @@ async def stage_floor(conn: psycopg.AsyncConnection, container: int, before: dat
     return floor
 
 
+async def lane_bounds(conn: psycopg.AsyncConnection, container: int, start: datetime) -> list[tuple[int, int]]:
+    """Contiguous (lo, hi] id ranges covering the container's phase B window (cursor, seam], cut every LANE_DAYS
+    from `start` (the stage's --from) when the window holds at least LANE_MIN messages, else one range. A channel is
+    assigned one message at a time, so one large channel bounded whole stages (1.5 LLM calls in flight on average
+    in runs 9 and 10, of 8 allowed); lanes run in parallel, and finish_lanes stitches them."""
+    lo, hi = await (await conn.execute("SELECT backfill_through, seam_id FROM analysis.containers"
+                                       " WHERE container_id = %s", (container,))).fetchone()
+    n, last = await (await conn.execute("SELECT count(*), max(created_at) FROM v_messages WHERE channel_id = %s"
+                                        " AND id > %s AND id <= %s", (container, lo, hi))).fetchone()
+    cuts = [lo]
+    d = start + timedelta(days=LANE_DAYS)
+    while n >= LANE_MIN and last is not None and d < last:
+        (c,) = await (await conn.execute("SELECT COALESCE(max(id), 0) FROM v_messages WHERE channel_id = %s"
+                                         " AND created_at < %s AND id <= %s", (container, d, hi))).fetchone()
+        if cuts[-1] < c < hi:
+            cuts.append(c)
+        d += timedelta(days=LANE_DAYS)
+    cuts.append(hi)
+    return list(zip(cuts, cuts[1:]))
+
+
+async def finish_lanes(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int, container: int,
+                       bounds: list[tuple[int, int]], tally: Tally) -> dict[str, int]:
+    """After every lane of a stage is done: rebuild the first SEAM_REBUILD messages after each internal cut, where a
+    lane started without the conversations running before it, then move the phase B cursor to the seam."""
+    stats: Counter = Counter()
+    for _, cut in bounds[:-1]:
+        stats.update(await _rebuild_after(conn, model, run_id, container, cut, tally))
+        stats["lane_cuts_rebuilt"] += 1
+    await conn.execute("UPDATE analysis.containers SET backfill_through = %s, updated_at = now() WHERE container_id = %s",
+                       (bounds[-1][1], container))
+    return dict(stats)
+
+
+async def _rebuild_after(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int, container: int, after: int,
+                         tally: Tally) -> dict[str, int]:
+    first = await messages(conn, container, after=after, limit=SEAM_REBUILD + 1)
+    if not first:
+        return {}
+    until = first[-1].at if len(first) > SEAM_REBUILD else first[-1].at + timedelta(microseconds=1)
+    return await rebuild(conn, model, run_id, container, first[0].at, until, tally)
+
+
 async def seam(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int, container: int,
                tally: Tally, floor: int = 0) -> dict[str, int]:
     """After phase B reaches the seam, rebuild phase A's first SEAM_REBUILD messages so conversations crossing it
@@ -246,11 +299,7 @@ async def seam(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int, c
     seam moves down to the floor instead, so the next, older stage ends where this one began."""
     (seam_id,) = await (await conn.execute("SELECT seam_id FROM analysis.containers WHERE container_id = %s",
                                            (container,))).fetchone()
-    first = await messages(conn, container, after=seam_id, limit=SEAM_REBUILD + 1)
-    stats: dict[str, int] = {}
-    if first:
-        until = first[-1].at if len(first) > SEAM_REBUILD else first[-1].at + timedelta(microseconds=1)
-        stats = await rebuild(conn, model, run_id, container, first[0].at, until, tally)
+    stats = await _rebuild_after(conn, model, run_id, container, seam_id, tally)
     if floor:
         await conn.execute("UPDATE analysis.containers SET seam_id = %s, backfill_through = 0, updated_at = now()"
                            " WHERE container_id = %s", (floor, container))
