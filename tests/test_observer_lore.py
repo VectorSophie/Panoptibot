@@ -105,7 +105,32 @@ class ReportTest(unittest.TestCase):
         page, counts = lore_report.build(h)
         self.assertIn("zorbo", page)
         self.assertGreaterEqual(counts["terms_shown"], 1)
-        self.assertIn("exposure", page)
+        self.assertIn("Order is not influence", page)
+        self.assertEqual(len(counts["exposure_pooled"]), 4)
+        page, _ = lore_report.build(h, {"zorbo time": "unknown_to_me"})
+        self.assertIn("unknown to me", page)
+
+
+class OriginTest(unittest.TestCase):
+    def test_elongation_and_arrival(self) -> None:
+        rows = chat({0: [(1, "soooo good"), (2, "soooo"), (3, "blorpy")], 1: [(1, "blorpy")],
+                     5: [(2, "blorpy"), (1, "soooo")], 6: [(3, "soooo")]})
+        c = L.count(rows, week_of, min_total=1)
+        self.assertEqual(L.origin(c, "soooo")["variant_of"], "so")
+        self.assertEqual(L.origin(c, "blorpy")["label"], "one or two first users, spread later")
+        rows = chat({0: [(a, "glimbo") for a in (1, 2, 3, 4)]})
+        self.assertTrue(L.origin(L.count(rows, week_of, min_total=1), "glimbo")["label"].startswith("arrived with 4"))
+
+
+class ExposureTest(unittest.TestCase):
+    def test_exposed_and_unexposed_person_weeks(self) -> None:
+        # ann coins it in channel 7; ben (also in 7) picks it up a week later; cyd posts only in channel 8, never
+        uses = [(1, 1, 7, T0), (2, 2, 7, T0 + timedelta(days=7))]
+        active = {0: {1: {7}, 2: {7}, 3: {8}}, 1: {1: {7}, 2: {7}, 3: {8}}, 2: {1: {7}, 2: {7}, 3: {8}}}
+        ae, pe, au, pu = L.exposure(uses, active, week_of)
+        self.assertEqual((ae, pe), (1, 1))        # ben, week 1: exposed by ann in week 0, adopts
+        self.assertEqual((au, pu), (0, 2))        # cyd in weeks 1 and 2: never exposed, never adopts
+        self.assertEqual(L.exposure([], active, week_of), (0, 0, 0, 0))
 
 
 class LoreHistoryTest(unittest.TestCase):

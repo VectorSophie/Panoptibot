@@ -18,6 +18,39 @@ from panoptibot.observer.render import CSS
 
 E = html.escape
 MIN_PEOPLE, MIN_TOTAL, MIN_SPECIFICITY, SHOWN = 3, 10, 2.0, 80
+KINDS = ["general_word", "internet_slang_or_meme", "name_of_media_product_person_or_place", "foreign_word",
+         "unknown_to_me"]
+KNOWN_SCHEMA = {"type": "object", "properties": {"kind": {"type": "string", "enum": KINDS}},
+                "required": ["kind"]}
+KNOWN_PROMPT = """Without any other context: is the expression below known to you from general use outside any one
+group chat? Answer general_word (ordinary vocabulary in some language, including misspellings and elongations of
+one), internet_slang_or_meme (slang, an abbreviation, a meme or a catchphrase known online), name_of_media_product_
+person_or_place (a game, show, product, brand, public figure, place), foreign_word, or unknown_to_me (you do not
+recognise it from anywhere).
+
+Expression: {term}"""
+
+
+async def classify(model, terms: list[str]) -> dict[str, str]:
+    """The local model's reading of whether each expression is known outside the server. A model judgment from its
+    training data, not an observation; only the expression itself is sent, never a message."""
+    import asyncio
+
+    async def one(t: str) -> tuple[str, str | None]:
+        out = await model.json(KNOWN_PROMPT.format(term=t), KNOWN_SCHEMA, think=False, max_tokens=60)
+        return t, out.get("kind") if isinstance(out, dict) and out.get("kind") in KINDS else None
+    return {t: k for t, k in await asyncio.gather(*map(one, terms)) if k}
+
+
+def qualifying(h: F.History) -> tuple[L.Counts, list[L.Life], frozenset[str]]:
+    tz: ZoneInfo = h.tz
+    week_start = lambda at: (at.astimezone(tz) - timedelta(days=at.astimezone(tz).weekday())).date()
+    names = frozenset(p.lower() for n in h.names.values() for p in n.split() if len(p) >= 3)
+    counts = L.count(((m.id, m.author, m.at, m.text) for m in h.msgs), week_start, names)
+    lives = [l for t in counts.by_term if (l := L.life(counts, t)) and l.people >= MIN_PEOPLE
+             and l.total >= MIN_TOTAL and l.specificity >= MIN_SPECIFICITY]
+    lives.sort(key=lambda l: -L.score(l))
+    return counts, lives, names
 
 
 def spark(series: list[int], width: int = 360, height: int = 38, mark: set[int] = frozenset()) -> str:
@@ -31,24 +64,34 @@ def spark(series: list[int], width: int = 360, height: int = 38, mark: set[int] 
             f'<rect width="{width}" height="{height}" fill="#f2f1ec"/>{bars}</svg>')
 
 
-def build(h: F.History) -> tuple[str, dict]:
+def build(h: F.History, known: dict[str, str] | None = None) -> tuple[str, dict]:
+    """`known`: the local model's cached reading per expression (classify), shown and counted when present."""
     tz: ZoneInfo = h.tz
-    week_start = lambda at: (at.astimezone(tz) - timedelta(days=at.astimezone(tz).weekday())).date()
-    names = frozenset(p.lower() for n in h.names.values() for p in n.split() if len(p) >= 3)
-    counts = L.count(((m.id, m.author, m.at, m.text) for m in h.msgs), week_start, names)
-    lives = [l for t in counts.by_term if (l := L.life(counts, t)) and l.people >= MIN_PEOPLE
-             and l.total >= MIN_TOTAL and l.specificity >= MIN_SPECIFICITY]
-    lives.sort(key=lambda l: -L.score(l))
+    known = known or {}
+    counts, lives, names = qualifying(h)
     shown = lives[:SHOWN]
-    wanted = {l.term for l in shown}
+    wanted = {l.term for l in lives}
     uses: dict[str, list] = defaultdict(list)
     for m in h.msgs:
         for t in set(L.terms(m.text, names)) & wanted:
             uses[t].append((m.id, m.author, m.channel, m.at))
+    index = {p: k for k, p in enumerate(counts.periods)}
+    period = lambda at: index[(at.astimezone(tz) - timedelta(days=at.astimezone(tz).weekday())).date()]
+    active = L.activity(h.msgs, period)
+    expo = {l.term: L.exposure(uses[l.term], active, period) for l in lives}
+    origins = {l.term: L.origin(counts, l.term) for l in lives}
+    pooled = [sum(e[i] for e in expo.values()) for i in range(4)]
+    rate = lambda a, n: 100 * a / n if n else float("nan")
+    ratio = rate(pooled[0], pooled[1]) / rate(pooled[2], pooled[3]) if pooled[2] else float("nan")
     exporters: Counter = Counter()
+    expected: Counter = Counter()          # if the last earlier user were drawn by share of uses
     rows = []
     for l in shown:
         chain = L.borrowing(uses, l.term)
+        share = Counter(a for _, a, _, _ in uses[l.term])
+        sourced = sum(1 for _, s, _, _ in chain if s is not None)
+        for a, n in share.items():
+            expected[a] += sourced * n / len(uses[l.term])
         for _, src, _, _ in chain:
             if src is not None:
                 exporters[src] += 1
@@ -64,8 +107,10 @@ def build(h: F.History) -> tuple[str, dict]:
             for x in ctx)
         adopters = "".join(
             f"<tr><td>{h.by_id[m].at.astimezone(tz):%Y-%m-%d}</td><td>{E(h.names.get(a, '?'))}</td>"
-            f"<td>{E(h.names.get(s, '?')) + ' (exposure, same channel, 14 days)' if s else 'no visible source'}</td></tr>"
+            f"<td>{E(h.names.get(s, '?')) if s else 'none in the same channel within 14 days'}</td></tr>"
             for a, s, m, _ in chain[:12])
+        ae, pe, au, pu = expo[l.term]
+        o = origins[l.term]
         series = L.series(counts, l.term)
         rows.append(f"""<div class="row"><div><h2>{E(l.term)} <span class="badge">{l.status}</span></h2>
 {spark(series, mark={l.peak_period})}
@@ -73,14 +118,24 @@ def build(h: F.History) -> tuple[str, dict]:
 {counts.periods[l.peak_period]:%d %b %Y} ({l.peak_uses} uses) · {l.total} uses by {l.people} people in
 {l.active_weeks} weeks · longest silence {l.longest_silence} weeks · revivals {l.revivals} · specificity
 {l.specificity:.1f}</div>
+<div class="meta">origin evidence: {E(o['label'])}{' (' + E(o['variant_of']) + ')' if o['variant_of'] else ''}
+· local model's reading: {E(known.get(l.term, 'not asked').replace('_', ' '))}
+· adoption while exposed {ae} of {pe} person-weeks ({rate(ae, pe):.1f} per 100), not exposed {au} of {pu}
+({rate(au, pu):.1f} per 100)</div>
 <details><summary>first observed use, in context</summary>{context}</details></div>
-<div class="ev"><table><tr><td>adopted</td><td>by</td><td>likely seen from</td></tr>{adopters}</table>
+<div class="ev"><table><tr><td>first used</td><td>by</td><td>last earlier user in that channel</td></tr>{adopters}</table>
 {'<div class="meta">and ' + str(len(chain) - 12) + ' more</div>' if len(chain) > 12 else ''}</div></div>""")
     births = Counter(counts.periods[l.first_period].strftime("%Y-%m") for l in lives)
     status = Counter(l.status for l in lives)
     months = sorted(births)
     births_html = "".join(f"<tr><td>{m}</td><td>{births[m]}</td><td>{'&#9608;' * births[m]}</td></tr>" for m in months)
-    exp_html = "".join(f"<tr><td>{E(h.names.get(a, '?'))}</td><td>{n}</td></tr>" for a, n in exporters.most_common(10))
+    exp_html = "".join(f"<tr><td>{E(h.names.get(a, '?'))}</td><td>{n}</td><td>{expected[a]:.1f}</td></tr>"
+                       for a, n in exporters.most_common(10))
+    by_label = Counter(o["label"].split(" with ")[0] if o["label"].startswith("arrived") else o["label"]
+                       for o in origins.values())
+    by_known = Counter(known.get(l.term, "not asked") for l in lives)
+    kinds_html = "".join(f"<tr><td>{E(k)}</td><td>{n}</td></tr>" for k, n in by_label.most_common()) + "".join(
+        f"<tr><td>model: {E(k.replace('_', ' '))}</td><td>{n}</td></tr>" for k, n in by_known.most_common())
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Lore Evolution (private)</title>
 <style>{CSS}</style></head><body><header><div class="kicker">Panoptibot · Lore Evolution · private report</div>
@@ -88,12 +143,30 @@ def build(h: F.History) -> tuple[str, dict]:
 <div class="meta">{len(lives)} expressions are distinctly this server's (specificity at least {MIN_SPECIFICITY}),
 used at least {MIN_TOTAL} times by at least {MIN_PEOPLE} people; the {len(shown)} with the most cultural weight
 (uses, people, lifespan, specificity) are shown. Status now: {', '.join(f'{n} {s}' for s, n in status.most_common())}.
-"First observed" is the earliest visible use, not necessarily the origin. "Likely seen from" is exposure in the same
-channel within 14 days, not proof.</div></header><main>{''.join(rows)}
+"First observed" is the earliest visible use, not necessarily the origin.</div>
+<div class="meta">Ours or everyone's? Specificity compares the server's rate with wordfreq, whose data predates 2022,
+so recent internet vocabulary, names of new games and shows, and elongated spellings can all look like the server's
+own. Each expression therefore carries its origin evidence (a variant of a general word; several people within
+{L.ARRIVAL_DAYS} days of its first use, which suggests it reached everyone from outside; or one or two first users
+and later spread, which suggests it grew here) and, when asked, the local model's reading of whether it is known
+outside the server. That reading is a model judgment, not an observation.</div>
+<div class="meta">Order is not influence. The last earlier user in the same channel is shown for each first use,
+but who used an expression first says little by itself. Across all {len(lives)} expressions, active members who had
+seen one in a channel they posted in during the previous two weeks started using it at {rate(pooled[0], pooled[1]):.2f}
+per 100 person-weeks; those who had not, at {rate(pooled[2], pooled[3]):.2f} ({ratio:.1f} times). That is consistent
+with expressions spreading inside the server, but it is observational: members active where an expression
+circulates are also more engaged there.</div>
+</header><main><h2 style="margin-top:20px">Where the expressions come from</h2><table class="cands">{kinds_html}
+</table>{''.join(rows)}
 <div class="row"><div><h2>New expressions per month</h2><p class="meta">By the month each was first observed (only
 expressions that later met the thresholds).</p><table class="cands">{births_html}</table></div>
-<div class="ev"><h2>Whose words travel</h2><p class="meta">How often someone was the likely source of another
-member's first use, over the {len(shown)} expressions shown. Exposure, not authorship.</p>
-<table class="cands">{exp_html}</table></div></div></main></body></html>"""
+<div class="ev"><h2>Whose uses came just before others' first uses</h2><p class="meta">How often someone was the
+last earlier user in the same channel before another member's first use, over the {len(shown)} expressions shown,
+against what their share of all uses of those expressions would give by chance. Activity explains much of the raw
+count; neither column is authorship.</p>
+<table class="cands"><tr><th>member</th><th>times</th><th>expected by share of uses</th></tr>{exp_html}</table></div>
+</div></main></body></html>"""
     return page, {"terms_qualifying": len(lives), "terms_shown": len(shown), **{f"status_{s}": n for s, n in status.items()},
-                  "months": len(months)}
+                  "months": len(months), "exposure_pooled": pooled, "exposure_rate_ratio": round(ratio, 2),
+                  **{f"origin_{k.replace(' ', '_')}": n for k, n in by_label.items()},
+                  **{f"model_{k}": n for k, n in by_known.items()}}

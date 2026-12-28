@@ -243,3 +243,69 @@ def score(l: Life) -> float:
     """Cultural weight for ranking lore: used widely, over time, and distinctly ours."""
     span = l.last_period - l.first_period + 1
     return math.log1p(l.total) * min(l.people, 12) * math.log1p(span) * max(l.specificity, 0)
+
+
+ELONGATED = re.compile(r"(\w)\1{2,}")
+GENERAL_ZIPF = 3.0       # a word at least this common in general use is ordinary vocabulary, not the server's
+ARRIVAL_DAYS, ARRIVAL_PEOPLE = 14, 4
+
+
+def origin(c: Counts, term: str) -> dict:
+    """Evidence about where an expression came from, not a verdict. `variant_of` is the general word it elongates
+    ('soooo' for 'so', checked in wordfreq); `arrived_with` counts the people whose first use fell within
+    ARRIVAL_DAYS of the first observed one: several at once suggests something that reached everyone from outside
+    (a release, a meme), one or two that spread later suggests something grown here. wordfreq's data predates
+    2022, so recent internet vocabulary looks rare to it; the local model's reading, when cached, says whether the
+    expression is known outside the server at all."""
+    from wordfreq import zipf_frequency
+    base = ELONGATED.sub(r"\1", term)
+    variant = base if base != term and not NON_LATIN.search(base) and \
+        max(zipf_frequency(base, lang) for lang in LANGS) >= GENERAL_ZIPF else None
+    first_at = c.first[term][0]
+    arrived = sum(1 for at, _ in c.users.get(term, {}).values() if (at - first_at).days < ARRIVAL_DAYS)
+    label = ("variant of a general word" if variant else
+             f"arrived with {arrived} people within {ARRIVAL_DAYS} days" if arrived >= ARRIVAL_PEOPLE else
+             "one or two first users, spread later" if len(c.users.get(term, {})) > arrived else "unclear")
+    return {"variant_of": variant, "arrived_with": arrived, "label": label}
+
+
+def activity(msgs, period_index) -> dict[int, dict[int, set[int]]]:
+    """period -> author -> channels they posted in that period."""
+    out: dict[int, dict[int, set[int]]] = defaultdict(lambda: defaultdict(set))
+    for m in msgs:
+        out[period_index(m.at)][m.author].add(m.channel)
+    return out
+
+
+def exposure(uses: list[tuple[int, int, int, datetime]], active: dict[int, dict[int, set[int]]], period_index,
+             window: int = 2) -> tuple[int, int, int, int]:
+    """Does seeing an expression go with starting to use it? Over the periods after its first observed one, each
+    active member who has not used it yet is at risk; they are exposed if it was used by someone else, in a channel
+    they posted in, during the previous `window` periods. Returns (adoptions exposed, person-periods exposed,
+    adoptions unexposed, person-periods unexposed). A higher exposed rate is consistent with diffusion inside the
+    server; similar rates mean the observed order of adoption says little about who learned it from whom. Still
+    observational: members active where an expression circulates are also more engaged in that part of the server."""
+    if not uses:
+        return 0, 0, 0, 0
+    used_in: dict[int, dict[int, set[int]]] = defaultdict(lambda: defaultdict(set))   # period -> channel -> authors
+    first: dict[int, int] = {}
+    for _, author, channel, at in uses:
+        k = period_index(at)
+        used_in[k][channel].add(author)
+        first.setdefault(author, k)
+    start = period_index(uses[0][3])
+    ae = pe = au = pu = 0
+    for k in sorted(p for p in active if p > start):
+        for who, channels in active[k].items():
+            if first.get(who, k + 1) < k:
+                continue                              # already a user
+            seen = any(who not in used_in[j][ch] or len(used_in[j][ch]) > 1
+                       for j in range(k - window, k) for ch in channels if used_in[j].get(ch))
+            adopted = first.get(who) == k
+            if seen:
+                pe += 1
+                ae += adopted
+            else:
+                pu += 1
+                au += adopted
+    return ae, pe, au, pu

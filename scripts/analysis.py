@@ -423,7 +423,11 @@ async def atlas(url: str) -> dict:
     return counts | {"path": str(root / "atlas.html")}
 
 
-async def lore(url: str) -> dict:
+async def lore(url: str, classify: bool = False) -> dict:
+    """The private Lore Evolution report. --classify first asks the local model, for qualifying expressions it has
+    not read before, whether each is known outside the server (only the expression is sent); readings are cached
+    in OBSERVER_DIR/lore_known.json with the model name."""
+    import json as _json
     from pathlib import Path
     from zoneinfo import ZoneInfo
 
@@ -434,10 +438,26 @@ async def lore(url: str) -> dict:
     root = Path(env("OBSERVER_DIR", "observer")).expanduser()
     async with await connect(url) as conn:
         h = await F.load(conn, ZoneInfo(env("SERVER_TZ", "UTC")))
-    page, counts = lore_report.build(h)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    cache = root / "lore_known.json"
+    known = _json.loads(cache.read_text()) if cache.exists() else {}
+    model_name = env("LLM_MODEL", "Qwen4-35B-A3B")
+    asked = 0
+    if classify:
+        _, lives, _ = lore_report.qualifying(h)
+        todo = [l.term for l in lives if l.term not in known.get(model_name, {})]
+        loaded_before = model_loaded(model_name)
+        try:
+            async with LLM(env("LLM_ENDPOINT"), model_name, concurrency=int(env("LLM_CONCURRENCY", "4"))) as llm:
+                known.setdefault(model_name, {}).update(await lore_report.classify(llm, todo))
+        finally:
+            if not loaded_before:
+                unload(model_name)
+        asked = len(todo)
+        OI._write(cache, _json.dumps(known, ensure_ascii=False, indent=1))
+    page, counts = lore_report.build(h, known.get(model_name, {}))
     OI._write(root / "lore.html", page)
-    return counts | {"path": str(root / "lore.html")}
+    return counts | {"model_asked": asked, "path": str(root / "lore.html")}
 
 
 async def chronicle(url: str) -> dict:
@@ -468,10 +488,16 @@ async def chronicle(url: str) -> dict:
     OI._write(snaps / f"{asof:%Y-%m-%dT%H%M}.json", C.dumps(snap))
     OI._write(root / "chronicle.html", C.report(h, events, snap))
     convs = [e for e in events if e.kind == "conversation"]
-    return {"conversations": len(convs), "with_later_evidence": sum(e.significance > 0 for e in convs),
+    done = [e for e in convs if e.horizon_complete]
+    return {"conversations": len(convs), "horizon_complete": len(done),
+            "with_later_evidence": sum(e.significance > 0 for e in done),
             "sleepers": sum(e.sleeper for e in convs), "lore_births": len(events) - len(convs),
-            "spearman_prominence_significance": round(C.spearman([e.prominence for e in convs],
-                                                                 [e.significance for e in convs]), 3),
+            "spearman_prominence_significance": round(C.spearman([e.prominence for e in done],
+                                                                 [e.significance for e in done]), 3),
+            "sleeper_evidence": [{"relations": len(e.evidence["later_relations"]),
+                                  "replies_in": len(e.evidence["replies_in_from_later"]),
+                                  "expressions": len(e.evidence["lore_first_observed_here"]),
+                                  "messages": e.evidence["messages"]} for e in convs if e.sleeper],
             "changed_since_previous": len(snap["changed"]), "path": str(root / "chronicle.html")}
 
 
@@ -515,7 +541,8 @@ def main() -> None:
     o.add_argument("--heading")
     o.add_argument("--text-file", help="edit: a file with the section's new text")
     o.add_argument("--who", default="an admin")
-    sub.add_parser("lore")
+    sub.add_parser("lore").add_argument("--classify", action="store_true",
+                                        help="ask the local model which expressions are known outside the server")
     sub.add_parser("chronicle")
     sub.add_parser("atlas")
     args = ap.parse_args()
@@ -548,7 +575,7 @@ def main() -> None:
         print(" ".join(f"{k}={v}" for k, v in asyncio.run(chronicle(url)).items()))
         return
     if args.command == "lore":
-        print(" ".join(f"{k}={v}" for k, v in asyncio.run(lore(url)).items()))
+        print(" ".join(f"{k}={v}" for k, v in asyncio.run(lore(url, args.classify)).items()))
         return
     if args.command == "observer":
         print(" ".join(f"{k}={v}" for k, v in asyncio.run(observer(url, args)).items()))
