@@ -442,7 +442,9 @@ async def notes(url: str, path: str, who: str) -> dict:
             issue = await OI.notes(conn, root, data["week"], data, who)
         last = issue["review_notes"][-1]
         return {"week": issue["week"], **{k: len(v) for k, v in last.items() if isinstance(v, dict)}}
-    return RV.store(root, data, who)
+    out = RV.store(root, data, who)
+    OI.write_index(root)
+    return out
 
 
 async def atlas(url: str) -> dict:
