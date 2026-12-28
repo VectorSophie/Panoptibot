@@ -63,8 +63,8 @@ Discord, before the first start:
 
 ```bash
 docker compose up -d --wait postgres qdrant
-docker compose run --rm panoptibot uv run --frozen panoptibot-init-db    # expect ml_role=ok
-docker compose run --rm panoptibot uv run --frozen panoptibot-doctor     # all ok
+docker compose run --rm panoptibot uv run --frozen --no-dev panoptibot-init-db    # expect ml_role=ok
+docker compose run --rm panoptibot uv run --frozen --no-dev panoptibot-doctor     # all ok
 docker compose up -d --build panoptibot
 docker compose logs -f panoptibot
 ```
@@ -104,7 +104,7 @@ WATCHDOG_DATABASE_URL=postgresql://panoptibot_ml:<ML_DB_PASSWORD>@<bot-host>:543
 WATCHDOG_WEBHOOK_URL=<webhook url>
 ENVFILE
 chmod 600 .env.watchdog
-uv run --frozen panoptibot-watchdog          # prints failing=[]
+uv run --frozen --no-dev panoptibot-watchdog          # prints failing=[]
 mkdir -p ~/.config/systemd/user
 cp deploy/systemd/panoptibot-watchdog.* ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now panoptibot-watchdog.timer
@@ -142,7 +142,7 @@ ML role, because roles live in the cluster and are not in the dump:
 ```bash
 docker compose stop panoptibot
 docker compose exec -T postgres pg_restore --clean --if-exists -U panoptibot_app -d panoptibot < <dump-file>
-docker compose run --rm panoptibot uv run --frozen panoptibot-init-db
+docker compose run --rm panoptibot uv run --frozen --no-dev panoptibot-init-db
 docker compose start panoptibot
 ```
 
@@ -213,7 +213,7 @@ is one transaction, so a failure leaves nothing behind.
 
 ```bash
 docker compose build panoptibot
-docker compose run --rm -e PGOPTIONS='-c lock_timeout=5s' panoptibot uv run --frozen panoptibot-init-db
+docker compose run --rm -e PGOPTIONS='-c lock_timeout=5s' panoptibot uv run --frozen --no-dev panoptibot-init-db
 #   applied_migrations=['003_analysis.sql'] ml_role=ok analysis_role=ok
 docker compose up -d panoptibot
 ```
@@ -229,7 +229,7 @@ QDRANT_URL=http://<bot-host>:6333
 QDRANT_API_KEY=<QDRANT_API_KEY>
 ENVFILE
 chmod 600 .env.analysis
-uv run --frozen panoptibot-analysis check      # every line ok
+uv run --frozen --no-dev panoptibot-analysis check      # every line ok
 cp deploy/systemd/panoptibot-analysis.* ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now panoptibot-analysis.timer
 systemctl --user start panoptibot-analysis.service   # first run now; /health shows the analysis heartbeat

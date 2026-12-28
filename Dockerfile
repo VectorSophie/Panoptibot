@@ -18,4 +18,4 @@ RUN uv sync --frozen --no-dev && rm -rf "$UV_CACHE_DIR" \
 
 USER app
 
-CMD ["uv", "run", "--frozen", "panoptibot"]
+CMD ["uv", "run", "--frozen", "--no-dev", "panoptibot"]
