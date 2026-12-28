@@ -146,9 +146,16 @@ async def card(conn: psycopg.AsyncConnection, g: dict) -> Card | None:
     text = await _lines(conn, around + [members[0]])
     out = Card(conv, sub_title, info[0], info[1], info[6] or "unknown", info[2], info[3], info[4], info[5],
                g["score"], members[0])
-    for m in sorted(cited, key=position.get):
-        out.quotes.append([replace(text[members[j]], hit=members[j] == m) for j in (position[m] - 1, position[m],
-                           position[m] + 1) if 0 <= j < len(members) and members[j] in text])
+    # each hit with a neighbour either side; overlapping excerpts merge, so no message is shown twice
+    shown = sorted({j for m in cited for j in (position[m] - 1, position[m], position[m] + 1) if 0 <= j < len(members)})
+    hit_at = {position[m] for m in cited}
+    for j in shown:
+        if not out.quotes or j != prev + 1:
+            out.quotes.append([])
+        if members[j] in text:
+            out.quotes[-1].append(replace(text[members[j]], hit=j in hit_at))
+        prev = j
+    out.quotes = [q for q in out.quotes if q]
     related = await (await conn.execute(
         "SELECT DISTINCT 'replies', parent_conversation_id FROM analysis.reply_links"
         "  WHERE conversation_id = %s AND parent_conversation_id <> %s"
@@ -266,10 +273,12 @@ async def recall(conn: psycopg.AsyncConnection, vector: list[float], qurl: str, 
 
 
 async def coverage(conn: psycopg.AsyncConnection) -> tuple[int, int]:
-    """(containers being analysed, containers with messages)."""
+    """(containers being analysed, containers with visible messages). Both count only containers with visible messages,
+    so a channel that left scope or emptied does not make the first exceed the second."""
     return tuple(await (await conn.execute(
-        "SELECT (SELECT count(*) FROM analysis.containers), (SELECT count(DISTINCT channel_id) FROM v_messages)"
-    )).fetchone())
+        "WITH v AS (SELECT DISTINCT channel_id FROM v_messages)"
+        " SELECT (SELECT count(*) FROM analysis.containers c JOIN v ON v.channel_id = c.container_id),"
+        " (SELECT count(*) FROM v)")).fetchone())
 
 
 def jump(guild: int, channel: int, message: int) -> str:

@@ -50,8 +50,8 @@ class RecallDbTest(PipelineFixture):
         cards = await self.recall([(2, 0.9), (5, 0.8), (1, 0.7)])
         self.assertEqual([(c.size, c.participants) for c in cards], [(3, 2), (2, 1)])
         a = cards[0]
-        self.assertEqual([[line.id for line in q] for q in a.quotes], [[1, 2], [1, 2, 3]])   # chronological
-        self.assertEqual([[line.hit for line in q] for q in a.quotes], [[True, False], [False, True, False]])
+        self.assertEqual([[line.id for line in q] for q in a.quotes], [[1, 2, 3]])   # adjacent hits merge: no repeats
+        self.assertEqual([[line.hit for line in q] for q in a.quotes], [[True, True, False]])
         self.assertEqual([how for how, *_ in a.related], ["replies"])            # 5 replies to 2 across conversations
         self.assertIsNone(a.title)                                               # untitled while text is stale
         embed = recall_cmd.render(a, 1)
@@ -71,6 +71,20 @@ class RecallDbTest(PipelineFixture):
             cards = await R.recall(self.admin, [0.0], "q", "k", "conversation", None, None, None, hint)
         self.assertEqual(len(cards), 2)                                          # nothing matched: unnarrowed
         self.assertFalse(hint.applied)
+
+    async def test_no_message_twice_and_coverage_within_bounds(self) -> None:
+        for mid in range(6, 16):
+            await self.post(mid, f"a: more {mid}", ANN)
+        await self.run_stream(TagModel())
+        cards = await self.recall([(8, 0.9), (9, 0.85), (13, 0.8)])
+        ids = [line.id for q in cards[0].quotes for line in q]
+        self.assertEqual(len(ids), len(set(ids)))                                # 8 and 9 are adjacent
+        self.assertEqual([[line.id for line in q] for q in cards[0].quotes], [[7, 8, 9, 10], [12, 13, 14]])
+        # a container whose messages all left the views no longer counts as analysed
+        await self.admin.execute("INSERT INTO analysis.containers (container_id, assigned_through) VALUES (999, 0)")
+        analysed, total = await R.coverage(self.admin)
+        self.assertLessEqual(analysed, total)
+        self.assertEqual((analysed, total), (1, 1))
 
     async def test_deleted_messages_never_appear(self) -> None:
         await self.admin.execute("UPDATE messages SET deleted_at = now(), content = NULL, raw = NULL,"
