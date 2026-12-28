@@ -69,3 +69,34 @@ it, and the prompt invites the judge to assume a gap.
 - One model, not the audit's. The controls show it judges both presentations sensibly; GLM was not re-run.
 - Model judgments, not human labels. The private cases page (`cases.html`) is there so an admin can check a few.
 - 20 contiguous "separate" answers remain, about the sitting control's rate (4 of 60); they were not inspected.
+
+## Recommendations
+
+1. Do not accept the 142 split proposals, in bulk or one by one, on the audit's word. They move interleaved
+   topical clusters out of continuous sittings, cutting explicit replies.
+2. Change the audit's presentation before it runs again on large conversations: the contiguous window with reply
+   links passed both controls here. Until then, mark the 142 proposals obsolete or leave them proposed, and keep
+   coherence audits off backfilled history (see the expansion plan).
+3. Ask a different question of large conversations. Topic changes inside one sitting are real and worth knowing;
+   they are subtopics, not separate conversations. The audit's useful job is to find sittings that were glued
+   together across a real break (the 9 proposals at a 30-minute silence are the place to look).
+
+## Overlapping structures (a recommendation, not a redesign)
+
+The graph has one partition (each message in one conversation) and a hierarchy inside it (subtopics). The probe
+shows that much of the trouble comes from asking that one partition to mean several things. Five structures, each
+with its own evidence, can overlap without the partition changing:
+
+| structure | what it is | evidence | how it is made | exists today |
+|---|---|---|---|---|
+| sitting | an unbroken stretch of activity in one channel | timestamps only | deterministic: split at a silence (for example 30 minutes) | no (computed ad hoc in this probe) |
+| conversation | an exchange people are having with each other | replies, addressing, continuity | the assigner (LLM, one message at a time) | yes, the partition |
+| subtopic | what a stretch of a conversation is about | semantic similarity and replies | Leiden clusters inside a conversation; may interleave | yes |
+| historical thread | a matter that recurs across conversations over days or months | judged relations, cross-conversation replies | paths and components over `analysis.relations` | partly (relations exist; threads are not assembled) |
+| event | something that happened, as the Chronicle tells it | any of the above plus significance | a derived product with its own evidence and snapshot | partly (Chronicle events are conversations or expression births) |
+
+A sitting can hold several conversations and a conversation can span sittings; a subtopic belongs to one
+conversation; a thread links conversations; an event points at whichever of these supports it. None needs a
+change to the partition. The cheapest useful step is the sitting layer: deterministic, no model, and it gives
+the audit, the Observer (which presents large conversations by subtopic) and the Chronicle a unit that matches
+how people experience a chat. Threads would follow from relations once the history is larger.

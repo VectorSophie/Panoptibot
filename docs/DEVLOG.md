@@ -481,3 +481,45 @@ still needs the admins' decision (roadmap principle 7).
 
 Mistake: while checking the first issue, a stats script printed a verifier problem message that contained a
 member's display name. Problem messages are now summarised by type only.
+
+## 2026-12-28, the audit probe, the expansion plan, and the reports' limits
+
+`/recall` narrowing deployed (no migration), with a fix: the container started with `uv run --frozen`, which synced
+the dev dependency group at every start and now downloaded the plotting libraries; it starts with `--no-dev`.
+Verified in the running container through the registered command (access refused for a non-admin and outside the
+admin channel; plain, narrowed and fallback queries each return four cards). Previous images are tagged for
+rollback.
+
+The coherence audit ([audit probe](../experiments/audit_probe/README.md)). Its 142 split proposals move topical
+clusters that interleave with the rest of a sitting: 141 of 142 are not contiguous in time (median 28 switches),
+the median gap before the moved set is 10 seconds, every moved author also stays, and 124 cut explicit replies. The
+audit shows its judge 8 messages of one subtopic and 8 of the next with everything between hidden. On 397
+boundaries drawn that way, the local model said "separate" 235 times; shown the same boundaries in order with reply
+links, 20 times. Both presentations pass the controls (separate conversations: 58 and 60 of 60; midpoints of one
+sitting: 3 and 4 of 60). None of the proposals were accepted. The probe recommends a contiguous presentation, no
+coherence audits on backfilled history, and a deterministic sitting layer beside the partition, among overlapping
+structures (sitting, conversation, subtopic, historical thread, event).
+
+Historical expansion: a [staged plan](superpowers/plans/2026-12-28-historical-expansion.md) from measured runs
+(2,300 to 2,550 messages an hour uncontended; one channel holds half of the 378,617 unprocessed messages and is
+assigned sequentially; about 60 to 100 nights at the current budget; Qdrant about +4.5 GB on a bot host with 19 GB
+free). Phase B can only start at a channel's oldest message today, so stages need a bounded `--from`. Not started.
+
+The editorial pipeline ([design, section 6](superpowers/specs/2026-12-27-weekly-observer-design.md#6-review-of-the-pipeline-2026-12-28)):
+nine items come from fixed budgets (4 incidents, 5 facts) that always fill; lengths come from the prompt. The
+checker verifies numbers in digits, double-quoted lines, display names and style, not claims about relationships,
+causes, history or totals (81 of 254 sentences contain nothing it examines). W48's short whole-issue reply (3 of 10
+items) did not reproduce in eight repeats, but two of eight thinking replies hit the 12,000-token cap, now 24,000,
+and each whole-issue call now records its finish reason and section counts.
+
+The reports ([design, section 7](superpowers/specs/2026-12-27-weekly-observer-design.md#7-analytical-reports-limits-and-changes-2026-12-28)):
+- Lore: origin evidence per expression and the local model's reading of whether it is known outside the server
+  (490 of 1,077 read as internet slang, 266 unknown to it); adoption order replaced by an exposure test (2.6 times
+  the adoption rate when exposed, observational).
+- Chronicle: significance within a fixed 14-day horizon; a sleeper needs two independent pieces of evidence, which
+  leaves none (every earlier sleeper rested on one model-judged relation).
+- Atlas: ties as lift over activity; changes against each member's own baseline (53 member-months).
+
+Review: each draft's page records marks (verdict, funny, accurate, missed by the screen, notes; right or wrong for
+each screened-out candidate, now shown collapsed), saved as a file and stored with `observer notes` as labels. A
+private index links the drafts and reports, and a copy of the HTML pages is on the bot host for local review.

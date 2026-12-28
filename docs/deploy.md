@@ -343,8 +343,29 @@ panoptibot-analysis observer approve --week 2026-W52 --who <admin>   # records a
 panoptibot-analysis lore | chronicle | atlas                 # private reports, no model, about 30 s each
 ```
 
-Open `OBSERVER_DIR/<week>/review.html` through an SSH tunnel or copy it to a private machine. It contains message
-text. No timer is installed, and building issues stays manual until the admins have reviewed drafts.
+Open `OBSERVER_DIR/index.html` through an SSH tunnel or copy the HTML pages to a private machine (they are
+self-contained; the JSON files need not move):
+
+```bash
+umask 077; rsync -a --chmod=D700,F600 --include='*/' --include='*.html' --exclude='*' --exclude='chronicle/' \
+  <user>@<gpu-host>:<lab>/private/observer <user>@<gpu-host>:<lab>/private/audit_probe ~/panoptibot-private/
+```
+
+They contain message text. Review marks made on a page are saved as a file and stored with
+`observer notes --week W --file F --who NAME` on the GPU host. `lore --classify` asks the local model, once per
+expression, whether it is known outside the server (only the expression is sent) and caches the answers in
+`OBSERVER_DIR/lore_known.json`. No timer is installed, and building issues stays manual until the admins have
+reviewed drafts.
+
+## `/recall` narrowing and the container start (deployed 2026-12-28)
+
+No migration. The bot image was rebuilt from b52cf81 (the recall hints of 5c8062c, and a container that starts
+with `uv run --frozen --no-dev`, so it no longer downloads the dev dependency group at every start). Verified in
+the running container by driving the registered command with fake interactions: refused for a non-admin and
+outside the admin channel, four cards for a plain query, narrowed for a query naming an active member and a
+date, and the unnarrowed results for a name that matches nothing. Rollback: the previous images are tagged
+`panoptibot-prod-panoptibot:rollback-32bd91c` and `:3a23e31`; `docker tag` one back to `:latest` and
+`docker compose up -d panoptibot`.
 
 ## Spec 1 is done when
 

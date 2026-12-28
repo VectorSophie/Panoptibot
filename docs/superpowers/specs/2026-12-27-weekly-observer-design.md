@@ -79,7 +79,13 @@ to publication only after an admin approves, and only once posting is authorised
 
 ## 4. Review workflow
 
-`observer drop|regenerate|edit|approve|refresh --week W [--item KEY] [--note TEXT]`.
+`observer drop|regenerate|edit|notes|approve|refresh --week W [--item KEY] [--note TEXT]`.
+
+The review page itself records marks per section (keep, drop or edit; funny 0 to 3; accurate; missed by the
+screen; a note) and right or wrong for each candidate the screen kept out, whose evidence it shows collapsed. The
+marks stay in the browser until saved as a file; `observer notes --week W --file F --who NAME` stores them with the
+issue as labels. A privacy withdrawal also removes notes about the withdrawn material. A private index
+(`index.html` in `OBSERVER_DIR`) links every draft and report.
 
 - Drop removes a section. Regenerate rewrites it with the editor's note. Edit replaces it with the editor's text,
   which is still checked, with the problems shown, though the editor decides.
@@ -111,7 +117,88 @@ Only human review can judge these, and model judgements are not a substitute:
 - whether the screen let anything through that should not appear (false negatives), or kept out harmless material;
 - whether repetition across weeks is under control.
 
-## 6. Not yet
+## 6. Review of the pipeline (2026-12-28)
+
+What the first five drafts (2026-W48 to W52) show about the pipeline itself, before anyone has judged their humour.
+
+Why nine items and similar lengths. The selection has fixed budgets: 4 incidents and 5 facts, at most 2 facts of a
+kind and 3 appearances per featured person, plus the ledger. A week has 190 to 300 candidates, so after the screen
+both budgets fill above the floor (0.35): every issue but W50 had 9 items (W50 had 8 because only 3 incidents
+cleared the read). The writer is asked for 40 to 120 words per section and the verifier accepts 20 to 160; 10
+sections of about 80 words give the 750 to 870 words observed. Artificial constraints, then:
+
+- the budgets are constants, not a response to the week, and the floor rarely binds because fact interest and
+  incident scores are on different, hand-set scales (each fact kind computes its own interest; the incident score
+  weights the read at 0.45 and size, people, reactions and laughter at the rest);
+- the per-kind and per-person caps and the repeat penalty (x0.3 within 4 issues) are taste, not measurement;
+- section length is set by the prompt, not by how much there is to say.
+
+These are the right knobs to set from the review notes, not before them.
+
+What the checker verifies. It checks form, not meaning: digits against the item's values, double-quoted text against
+the allowed lines, member display names against the item's people, and banned styles. It does not check:
+
+- claims about relationships or causes ("replied", "started", "because", "after which"), mental states, or
+  historical interpretation ("again", "for the first time", "since");
+- superlatives and totals ("most", "nobody", "the only");
+- numbers in words ("two", "twice", "half"), names other than display names (nicknames, first names), attribution
+  of a correct quotation to the wrong person, or single-quoted and paraphrased quotations.
+
+A lexical count over the passing sections of the five drafts (a proxy, not an error rate): of 254 sentences, 81
+contain nothing the checker examines; 102 contain cue words for an unchecked claim type (40 superlatives or totals,
+40 spelled-out numbers, 24 relational verbs, 21 historical markers, 5 mental-state verbs). Whether those claims are
+true is for the review to say. The next step, after the review gives a reference set, is a claim-level check: split
+a section into atomic claims and have the local model mark each as supported by the item, an evident joke, or
+unsupported, measured against the reviewer's accuracy marks before it gates anything. Deterministic additions first:
+spelled-out numbers, attribution of quotations, and superlatives needing a supporting value.
+
+W48's first pass. In the five-week rebuild, W48's whole-issue reply covered only the first 3 of its 10 items; the
+other 7 were written one at a time, which counted as first-pass failures (2 then failed again and were dropped).
+Eight repeats of the same call on 2026-12-28 returned all 10 sections every time (4 without thinking, 4 with), so
+the short reply did not reproduce. Two of eight thinking replies under the old 12,000-token cap hit it (thinking
+used 8,300 to 12,000 tokens), which sends the writer to its fallback, so the cap is now 24,000. The writer now
+records each whole-issue call's finish reason, token count and sections returned and matched, so a recurrence will
+say what happened.
+
+## 7. Analytical reports: limits and changes (2026-12-28)
+
+Lore Evolution.
+- Ours or everyone's: specificity compares the server with wordfreq, whose data predates 2022, so recent internet
+  slang, new game and show names and elongated spellings all look like the server's own. Each expression now carries
+  origin evidence (an elongated general word; several first users within 14 days, suggesting it arrived from
+  outside; or one or two first users and later spread), and `lore --classify` adds the local model's reading of
+  whether it is known outside the server (only the expression is sent; a model judgment). Of 1,077 qualifying
+  expressions the model read 490 as internet slang or memes, 126 as names of media, products, people or places, 102
+  as general words, 93 as foreign words, and 266 as unknown to it, the likeliest to be the server's own.
+- Order is not influence: the "likely seen from" column became "last earlier user in that channel", and the report
+  compares adoption rates of exposed and unexposed active members (exposed: it was used by someone else in a channel
+  they posted in during the previous two weeks). Pooled over all expressions, 2.08 against 0.79 adoptions per 100
+  person-weeks (2.6 times). That is consistent with spread inside the server but observational. "Whose uses came
+  just before" now shows the count expected from each member's share of uses beside the raw count.
+
+Chronicle.
+- Unequal horizons: significance now counts only evidence within 14 days of a conversation's last message;
+  conversations whose horizon has not passed (886 of 2,443 on 2026-12-28) are shown but not ranked or correlated.
+  Spearman between prominence and significance over the 1,557 complete ones: 0.24.
+- The sleepers: the four of 2026-12-27 and the three under the fixed horizon were all 3-message conversations whose
+  significance rested on a single model-judged `references` relation (confidence low or medium). 90 of the 100
+  conversations with any evidence have exactly one piece. A sleeper now needs at least two independent pieces, which
+  leaves none today: the honest answer until the graph covers more history. The report shows each sleeper's cited
+  messages on both sides.
+- Two objectives: prominence is observable when a conversation ends, significance only after its horizon. Their
+  weak correlation says they measure different things, so they can be separate targets: an immediate-interest model
+  for the Observer (labels: editorial review marks) and a significance forecast (labels: evidence within a fixed
+  horizon, features as of the conversation's end, training and test separated in time; proposal 3.3 in the model
+  program). They should not share a label.
+
+Culture Atlas.
+- Raw reply weight mostly measures activity. Each month now lists the ties most above expectation (lift: observed
+  weight over what both members' total sending and receiving would give at random, shown from a weight of 5).
+- Changes are now measured against each member's own earlier months (robust z on the median and MAD, at least 4
+  earlier months with 50 or more messages, |z| at least 2.5): 53 such member-months over the history. They describe a
+  change, not its reason, and a member's quiet month is never reported in the Observer.
+
+## 8. Not yet
 
 - Posting, a Discord preview command and publication scheduling, which need authorisation.
 - Learned selection and learned interestingness, which need editorial feedback first.
