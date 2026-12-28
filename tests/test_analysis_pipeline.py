@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import psycopg
+from psycopg.types.json import Jsonb
 from psycopg.conninfo import make_conninfo
 
 from dbtest import fresh_database, requires_db
@@ -197,6 +198,39 @@ class PipelineTest(PipelineFixture):
         self.assertEqual(await P.autostart(self.conn), 1)
         self.assertEqual(await rows(self.conn, "SELECT container_id, assigned_through, backfill_complete"
                                                " FROM analysis.containers ORDER BY 1"), [(100, 6, True), (300, 0, True)])
+
+    async def test_phase_b_in_stages_moves_the_seam_and_obsoletes_changed_proposals(self) -> None:
+        tags = ["a: old", "b: old", "a: old", "a: mid", "b: mid", "a: mid", "a: new", "c: new", "a: new"]
+        for mid, text in enumerate(tags, start=1):
+            await self.post(mid, text)
+        model = TagModel()
+        run_id = await S.begin_run(self.conn, "backfill", config={})
+        await P.start_container(self.conn, CHANNEL.id, BASE + timedelta(minutes=7))        # phase A from message 7
+        self.assertTrue(await P.stream(self.conn, model, run_id, CHANNEL.id, P.Tally()))
+        conv7 = (await rows(self.conn, "SELECT conversation_id FROM analysis.assignments WHERE message_id = 7"))[0][0]
+        (aid,), = await rows(self.admin, "INSERT INTO analysis.audits (conversation_id, run_id, model, verdict, kind)"
+                                         f" VALUES ({conv7}, {run_id}, 'judge', 'over_merged', 'coherence') RETURNING id")
+        await self.admin.execute("INSERT INTO analysis.corrections (op, args, audit_id) VALUES ('split', %s, %s)",
+                                 (Jsonb({"member": 7, "leaving": [9]}), aid))
+        # stage 1: from message 4 up to the seam; older history stays untouched
+        self.assertEqual(await P.stage_floor(self.conn, CHANNEL.id, BASE + timedelta(minutes=4)), 3)
+        self.assertTrue(await P.stream(self.conn, model, run_id, CHANNEL.id, P.Tally(), phase="b"))
+        stats = await P.seam(self.conn, model, run_id, CHANNEL.id, P.Tally(), floor=3)
+        self.assertEqual(sorted(map(sorted, (await self.groups()).values())), [[4, 6, 7, 9], [5], [8]])
+        self.assertEqual(await rows(self.conn, "SELECT seam_id, backfill_through, backfill_complete"
+                                               " FROM analysis.containers"), [(3, 0, False)])
+        self.assertEqual(stats["proposals_obsoleted"], 1)                  # its conversation changed at the seam
+        (status, args), = await rows(self.admin, "SELECT status, args FROM analysis.corrections")
+        self.assertEqual((status, args["obsoleted"]["previous_status"], args["leaving"]), ("obsolete", "proposed", [9]))
+        # the same stage again finds nothing to do
+        self.assertIsNone(await P.stage_floor(self.conn, CHANNEL.id, BASE + timedelta(minutes=4)))
+        # stage 2: everything older; it reaches the first message, so the backfill completes
+        self.assertEqual(await P.stage_floor(self.conn, CHANNEL.id, BASE), 0)
+        self.assertTrue(await P.stream(self.conn, model, run_id, CHANNEL.id, P.Tally(), phase="b"))
+        await P.seam(self.conn, model, run_id, CHANNEL.id, P.Tally(), floor=0)
+        self.assertEqual(sorted(map(sorted, (await self.groups()).values())), [[1, 3, 4, 6, 7, 9], [2, 5], [8]])
+        self.assertEqual(await rows(self.conn, "SELECT backfill_complete FROM analysis.containers"), [(True,)])
+        self.assertIsNone(await P.stage_floor(self.conn, CHANNEL.id, BASE))
 
     async def test_nothing_starts_before_a_backfill(self) -> None:
         await self.post(1, "a: x")

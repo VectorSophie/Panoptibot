@@ -72,5 +72,6 @@ async def ensure_analysis_role(
         "GRANT USAGE ON ALL SEQUENCES IN SCHEMA analysis TO {role}",
         "GRANT EXECUTE ON FUNCTION analysis.lock_sources(bigint[]) TO {role}",
         "GRANT EXECUTE ON FUNCTION analysis.apply_correction(bigint), analysis.reapply_corrections() TO {role}",
+        "GRANT EXECUTE ON FUNCTION analysis.obsolete_proposals(bigint[]) TO {role}",
     ):
         await conn.execute(sql.SQL(statement).format(role=ident, writable=qualified(writable)))

@@ -5,7 +5,7 @@
                                                      reconcile 30 days, assign new messages of started containers;
                                                      --backfill a also starts every channel's last 30 days
   panoptibot-analysis audit [--budget H]             GLM-5.3 audit: proposed splits and merges for admins (AUDIT_GPU_RUN)
-  panoptibot-analysis backfill --budget H [--container ID ...] [--phase-a-days N] [--phases a|ab]
+  panoptibot-analysis backfill --budget H [--container ID ...] [--phase-a-days N] [--phases a|ab --from DATE]
                                                      start containers, then phase A, phase B and the seam rebuild
   panoptibot-analysis rebuild --container ID --since DATE [--until DATE]
   panoptibot-analysis stats                          counts: decisions, flags, sizes, reply checks, titles, backlog
@@ -140,6 +140,13 @@ async def backfill_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
         await P.start_container(conn, c, since)
     pending_a = await _streams(url, llm, run_id, tally, containers, "a", deadline)
     ready_b = [c for c in containers if c not in pending_a] if args.phases == "ab" else []
+    floors: dict[int, int] = {}
+    if args.from_date and ready_b:      # a bounded stage: only history from that date up to each seam
+        for c in ready_b:
+            f = await P.stage_floor(conn, c, args.from_date)
+            if f is not None:
+                floors[c] = f
+        ready_b = [c for c in ready_b if c in floors]
     pending_b = await _streams(url, llm, run_id, tally, ready_b, "b", deadline)
     seams, seam_stats = 0, {}
     for (c,) in await (await conn.execute(
@@ -147,13 +154,14 @@ async def backfill_work(url, conn, llm, run_id, tally, deadline, args) -> dict:
             ([c for c in ready_b if c not in pending_b],))).fetchall():
         if time.monotonic() > deadline:
             break
-        for k, v in (await P.seam(conn, llm, run_id, c, tally)).items():
+        for k, v in (await P.seam(conn, llm, run_id, c, tally, floors.get(c, 0))).items():
             seam_stats[f"seam_{k}"] = seam_stats.get(f"seam_{k}", 0) + v
         seams += 1
     remaining = (await (await conn.execute(
         "SELECT count(*) FROM analysis.containers WHERE container_id = ANY(%s) AND NOT backfill_complete",
         (containers,))).fetchone())[0]
-    return {"containers": len(containers), "phase_a_pending": len(pending_a), "phase_b_pending": len(pending_b),
+    return {"containers": len(containers), "stage_from": args.from_date.date().isoformat() if args.from_date else "",
+            "phase_a_pending": len(pending_a), "phase_b_pending": len(pending_b),
             "seams_rebuilt": seams, "backfill_incomplete": remaining} | seam_stats
 
 
@@ -536,6 +544,8 @@ def main() -> None:
     b.add_argument("--container", type=int, action="append")
     b.add_argument("--phase-a-days", type=float, default=30.0)
     b.add_argument("--phases", choices=("a", "ab"), default="ab", help="a: recent window only (bounded validation)")
+    b.add_argument("--from", dest="from_date", type=_date,
+                   help="phase B stage: history from this date up to each seam (required with --phases ab)")
     r = sub.add_parser("rebuild")
     r.add_argument("--container", type=int, action="append", required=True)
     r.add_argument("--since", type=_date, required=True)
@@ -560,6 +570,9 @@ def main() -> None:
     sub.add_parser("chronicle")
     sub.add_parser("atlas")
     args = ap.parse_args()
+    if args.command == "backfill" and args.phases == "ab" and not args.from_date:
+        ap.error("phase B runs in stages: give --from DATE (the staged plan, docs/superpowers/plans/"
+                 "2026-12-28-historical-expansion.md); there is no unbounded archive run")
     if args.command == "serve-embed":
         from panoptibot.analysis.embed import serve
 

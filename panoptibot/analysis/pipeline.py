@@ -222,10 +222,28 @@ async def autostart(conn: psycopg.AsyncConnection) -> int:
     return cur.rowcount
 
 
+async def stage_floor(conn: psycopg.AsyncConnection, container: int, before: datetime) -> int | None:
+    """Bound phase B to a stage: only messages from `before` up to the seam. Moves the phase B cursor to the last
+    message before `before` (never backwards) and returns it (0 when the stage reaches the channel's first message),
+    or None when the container has no unassigned history in that window."""
+    row = await (await conn.execute("SELECT seam_id, backfill_complete FROM analysis.containers WHERE container_id = %s",
+                                    (container,))).fetchone()
+    if row is None or row[1]:
+        return None
+    (floor,) = await (await conn.execute("SELECT COALESCE(max(id), 0) FROM v_messages WHERE channel_id = %s"
+                                         " AND created_at < %s", (container, before))).fetchone()
+    if floor >= row[0]:
+        return None
+    await conn.execute("UPDATE analysis.containers SET backfill_through = GREATEST(backfill_through, %s),"
+                       " updated_at = now() WHERE container_id = %s", (floor, container))
+    return floor
+
+
 async def seam(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int, container: int,
-               tally: Tally) -> dict[str, int]:
+               tally: Tally, floor: int = 0) -> dict[str, int]:
     """After phase B reaches the seam, rebuild phase A's first SEAM_REBUILD messages so conversations crossing it
-    join up, then mark the container's backfill complete."""
+    join up, then mark the container's backfill complete. After a bounded stage (`floor` > 0, from stage_floor) the
+    seam moves down to the floor instead, so the next, older stage ends where this one began."""
     (seam_id,) = await (await conn.execute("SELECT seam_id FROM analysis.containers WHERE container_id = %s",
                                            (container,))).fetchone()
     first = await messages(conn, container, after=seam_id, limit=SEAM_REBUILD + 1)
@@ -233,8 +251,12 @@ async def seam(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int, c
     if first:
         until = first[-1].at if len(first) > SEAM_REBUILD else first[-1].at + timedelta(microseconds=1)
         stats = await rebuild(conn, model, run_id, container, first[0].at, until, tally)
-    await conn.execute("UPDATE analysis.containers SET backfill_complete = true, updated_at = now()"
-                       " WHERE container_id = %s", (container,))
+    if floor:
+        await conn.execute("UPDATE analysis.containers SET seam_id = %s, backfill_through = 0, updated_at = now()"
+                           " WHERE container_id = %s", (floor, container))
+    else:
+        await conn.execute("UPDATE analysis.containers SET backfill_complete = true, updated_at = now()"
+                           " WHERE container_id = %s", (container,))
     return stats
 
 
@@ -348,6 +370,11 @@ async def rebuild(conn: psycopg.AsyncConnection, model: A.JsonModel, run_id: int
         stats["retired"] = len(retired)
         await conn.execute("UPDATE analysis.conversations SET text_stale = true, updated_at = now()"
                            " WHERE id = ANY(%s) AND status = 'active'", (list(set(real.values()) | set(old.values())),))
+        changed = sorted({x for (o, n) in moved if o != n for x in (o, n)})
+        if changed and (await (await conn.execute(          # migration 008; skipped where it is not deployed yet
+                "SELECT to_regprocedure('analysis.obsolete_proposals(bigint[])') IS NOT NULL")).fetchone())[0]:
+            (n,), = await (await conn.execute("SELECT analysis.obsolete_proposals(%s)", (changed,))).fetchall()
+            stats["proposals_obsoleted"] = n
     return dict(stats)
 
 
