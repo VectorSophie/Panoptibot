@@ -181,12 +181,39 @@ def write_index(root: Path) -> None:
     _write(root / "index.html", RD.index_html(issues, reports))
 
 
+def stores(root: Path) -> list[Path]:
+    """The draft store and every frozen baseline and variant beside it (root/baselines/*, root/variants/*)."""
+    return [root] + sorted(p for sub in ("baselines", "variants") if (root / sub).is_dir()
+                           for p in (root / sub).iterdir() if p.is_dir())
+
+
 async def refresh_all(conn: psycopg.AsyncConnection, root: Path) -> int:
+    """Privacy check of every stored issue, baselines and variants included: a copy is no exception."""
     n = 0
-    for issue in history(root, "\uffff"):
-        await refresh(conn, root, issue)
-        n += 1
+    for store in stores(root):
+        for issue in history(store, "\uffff"):
+            await refresh(conn, store, issue)
+            n += 1
     return n
+
+
+def snapshot(root: Path, name: str) -> Path:
+    """Freeze the current drafts as a reproducible baseline (root/baselines/NAME): their files as they are, plus
+    the code version. Later variants are compared with it; privacy withdrawals still apply to it."""
+    dest = root / "baselines" / name
+    if dest.exists():
+        raise ValueError(f"baseline {name} already exists")
+    dest.mkdir(mode=0o700, parents=True)
+    os.chmod(root / "baselines", 0o700)
+    weeks = [p for p in sorted(root.iterdir()) if (p / "issue.json").exists()]
+    for p in weeks:
+        d = _dir(dest, p.name)
+        for f in p.iterdir():
+            if f.is_file():
+                _write(d / f.name, f.read_bytes())
+    _write(dest / "baseline.json", json.dumps({"name": name, "created": _now(), "code": code_version(),
+                                                "weeks": [p.name for p in weeks]}, indent=1))
+    return dest
 
 
 def _now() -> str:

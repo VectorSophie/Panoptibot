@@ -380,11 +380,17 @@ async def observer(url: str, args) -> dict:
     llm = LLM(env("LLM_ENDPOINT"), model_name, concurrency=int(env("LLM_CONCURRENCY", "4")))
     try:
         async with await connect(url) as conn, llm:
-            await OI.refresh_all(conn, root)          # privacy first, for every stored draft
+            await OI.refresh_all(conn, root)          # privacy first, for every stored draft, baseline and variant
             names = sorted(n for (n,) in await (await conn.execute("SELECT display_name FROM v_members")).fetchall())
+            if args.action == "snapshot":
+                dest = OI.snapshot(root, args.name)
+                return {"baseline": str(dest), "weeks": len(json.loads((dest / "baseline.json").read_text())["weeks"])}
+            if not args.week:
+                raise SystemExit("--week is required for this action")
             if args.action == "build":      # several weeks: oldest first, so each sees the issues before it
+                store = root / "variants" / args.variant if args.variant else root   # a variant never touches drafts
                 for week in sorted(args.week):
-                    issue = await OI.build(conn, llm, week, tz, root)
+                    issue = await OI.build(conn, llm, week, tz, store)
             elif args.action == "drop":
                 issue = await OI.drop(conn, root, args.week[0], args.item, args.note)
             elif args.action == "regenerate":
@@ -539,8 +545,10 @@ def main() -> None:
     d = sub.add_parser("derive")
     d.add_argument("--run", type=int, required=True)
     o = sub.add_parser("observer")
-    o.add_argument("action", choices=("build", "drop", "regenerate", "edit", "notes", "approve", "refresh"))
-    o.add_argument("--week", required=True, action="append", help="ISO week, e.g. 2026-W52 (build: repeatable)")
+    o.add_argument("action", choices=("build", "drop", "regenerate", "edit", "notes", "approve", "refresh", "snapshot"))
+    o.add_argument("--week", action="append", help="ISO week, e.g. 2026-W52 (build: repeatable)")
+    o.add_argument("--name", help="snapshot: the baseline's name")
+    o.add_argument("--variant", help="build: write into OBSERVER_DIR/variants/NAME, leaving the drafts alone")
     o.add_argument("--item", help="section key (see the review page)")
     o.add_argument("--note", default="", help="the editor's reason or instruction (kept as feedback)")
     o.add_argument("--heading")

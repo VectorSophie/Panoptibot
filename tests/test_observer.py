@@ -170,10 +170,16 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(stat.S_IMODE(os.stat(root / "index.html").st_mode), 0o600)
                     self.assertIn("save review notes", (root / WEEK / "review.html").read_text())
 
+                    base = OI.snapshot(root, "b1")                         # a frozen baseline of the drafts
+                    with self.assertRaises(ValueError):
+                        OI.snapshot(root, "b1")
+                    self.assertEqual(OI.history(root, "\uffff")[0]["week"], WEEK)   # baselines are not history
+
                     # a member deletes a message the incident rests on: the section is withdrawn everywhere
                     await conn.execute("UPDATE messages SET deleted_at = now(), content = NULL, raw = NULL,"
                                        " content_state = 'deleted' WHERE id = %s", (focal[3],))
-                    self.assertEqual(await OI.refresh_all(conn, root), 1)
+                    self.assertEqual(await OI.refresh_all(conn, root), 2)          # the drafts and the baseline
+                    self.assertNotIn("a synthetic saga", (base / WEEK / "issue.json").read_text())
                     after = OI.load_issue(root, WEEK)
                     sec = next(s for s in after["text"]["sections"] if s["item"] == f"conv:{cid}")
                     self.assertTrue(sec["withdrawn"])
