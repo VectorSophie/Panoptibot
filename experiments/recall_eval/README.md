@@ -86,4 +86,29 @@ Averaging vectors dilutes the one message that matches. Embedding a window's tex
 messages together) and needs the GPU; it is not measured yet. The next comparison is `rerank.py`: the local model
 reads production's top 20 candidates (title and the passages around their best hits) and judges each against the
 query, on the real queries, a stratified 120-query subset of the benchmark (regressions) and 60 synthetic
-event-level queries ("something that happened"). It waits for a free GPU.
+event-level queries ("something that happened"). Results below.
+
+## Contextual reranking (2026-12-28)
+
+`rerank.py score`: production's top 20 conversations, each judged 0 to 3 against the query by the local model
+(Qwen4-35B-A3B, reasoning off, at most 50 tokens) from its title and the passages around its two best hits. Then
+they are re-sorted by the mark, with production's order breaking ties. Event queries are model-written
+descriptions of a happening; 14 of 60 were dropped as leaking the conversation's wording, leaving 46.
+
+| set | n | production r@4 | reranked r@4 | production MRR | reranked MRR |
+|---|---|---|---|---|---|
+| real (the admins' pair) | 2 | 0.500 | 1.000 | 0.533 | 1.000 |
+| fragment | 40 | 1.000 | 1.000 | 0.958 | 0.988 |
+| gist | 40 | 0.650 | 0.850 | 0.560 | 0.743 |
+| who and when | 40 | 0.325 | 0.525 | 0.287 | 0.482 |
+| event | 46 | 0.174 | 0.304 | 0.120 | 0.225 |
+
+The paraphrased real query's incident moved from rank 15 to rank 1, and no set got worse. Cost: 20 short calls per
+query, 3,360 calls and 632 model-seconds for the 168 queries (about 0.19 s each, 8 in flight). Limits:
+- the benchmark and event queries were written by the same model family that judges them, which may flatter it;
+- the real set is two queries;
+- reranking can only reorder production's top 20. Event queries whose conversation is not among those 20 stay
+  missed (event r@4 is still 0.30).
+
+Deploying it means `/recall` depends on the GPU host's model being loaded at question time. That needs a fallback
+to the present order and a latency budget, so it is a decision for the admins ([decisions](../../docs/decisions.md)).

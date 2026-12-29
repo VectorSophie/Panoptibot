@@ -181,6 +181,24 @@ writer now sees earlier headlines, is asked for a headline about one thing, and 
 (`headline_lists`). Variants are built beside the frozen baseline (`variants/headlines-v2`) for comparison; the
 narrator's voice is otherwise unchanged until the review.
 
+Editorial correction (admins, 2026-12-29, after their own reading). The drafts read as AI-written, overproduced and
+too long, and the earlier assessment was too generous. The admins want a casual, occasionally sarcastic recap by
+someone who knows the server, about 200 to 400 words for an ordinary week (some weeks much shorter). Members' own
+wording should carry the humour, and the charts should carry the statistics. The full list of habits to drop is in
+the [style experiment](../../../experiments/observer_style/README.md). Its comparisons on the five frozen weeks
+point at three causes:
+- the voice prompt (a theatrical, omniscient warden who treats trivia with disproportionate seriousness, with one
+  number-and-reversal example sentence);
+- the structure (nine fixed items, each a headed 40 to 120-word section asked to say why it was funny, opened by a
+  ledger of numbers the charts already show);
+- the editor's hook, which the writer was told to use, so jokes arrive pre-explained.
+
+Reasoning mode is not a cause: without it the writer breaks the fact checks and still shows the habits. A cohesive
+recap from the selected material, under a style guide with no example passage, cut the model-judged share of
+paragraphs with a listed habit from 93% to 38% (14% for the understated version), and numbers in prose from 9.5 to
+about 2.5 per 100 words. These are proxies. The admins choose from a blind comparison of eight versions per week
+in the review bundle. Production keeps the old writer until then; the baseline is unchanged.
+
 ## 7. Analytical reports: limits and changes (2026-12-28)
 
 Lore Evolution.

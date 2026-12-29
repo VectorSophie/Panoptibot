@@ -578,3 +578,20 @@ and reviews now live in one record: [decisions.md](decisions.md).
   review document (`review-bundle.html`) holds every draft, report and audit case with per-page marks and one save.
 - GPU work (second screening opinion, reranking, headline variants) waits in a guarded runner: both gpuq slots were
   held by an admin's own jobs.
+
+## 2026-12-29, the Observer's writing, reranking results, stage 1's first night
+
+- The admins read the drafts and found the writing AI-shaped, overproduced and too long, with a list of habits to
+  drop. Six versions of each frozen week were written from the same selected items (understated, cohesive recap,
+  quote-led, new guide in the old structure, old voice in the new structure, recap without reasoning). Habits were
+  counted two ways, by regular expression and by the local model's reading. The voice prompt is the largest cause,
+  the per-item structure the second (it restates the charts and keeps the reversals), and reasoning is not a
+  cause. The versions are in a blind comparison page in the review bundle; production is unchanged until the
+  admins choose. The new style guide follows the admins' list and the `write-like-a-person` skill, with no example
+  passage to imitate.
+- Verifier fix: style checks applied to quoted member lines, so quoting a line with two exclamation marks failed
+  the section. They now apply only to the writer's words.
+- Contextual reranking for `/recall` (run 2026-12-28): better on every set, worse on none, and the admins' missed
+  paraphrase now finds its incident first. The second screening opinion also ran (61 kept-out candidates found
+  publishable in at least one repeat).
+- Expansion stage 1, first night: 16,622 of 69,446 messages in 2 h 36 min in 12 lanes, after a normal nightly run.
