@@ -152,3 +152,60 @@ Latency and failure (top 30 unless stated; seconds the bot waits for the reranki
 A Qdrant request failed once during these runs (the tailnet drops a connection now and then). `R.search` in
 production does not retry, so `/recall` would answer "Qdrant is unreachable" for that question; the benchmark now
 retries as the evaluation does.
+
+## In production, and the archive-growth problem (2026-12-30)
+
+The admins approved opportunistic reranking. Deployed 2026-12-30 (`RERANK_SERVE=1` and
+`RERANK_METRICS_URL` in a drop-in for the GPU host's query service, `RECALL_RERANK=1` for the bot; rollback is
+the drop-in removed and the flag at 0, and the previous bot images are tagged `rollback-621b1ba` and
+`rollback-a209b44`). Changes before deployment, each with tests:
+
+- The service declines at once when other work uses the model: it reads vLLM's running and waiting request counts
+  from the backend port (which cannot trigger a load, unlike llama-swap's upstream route) and answers 503 "model
+  busy" when anything is queued or four or more requests are not its own. With 8 synthetic requests running, 9 of
+  9 queries fell back in 0.01 to 0.02 seconds; before, during contention, 4 of 9 waited out the 20-second budget.
+- Qdrant search retries a refused connection, a timeout or a 5xx up to three times (10 seconds each, 0.5 and 1
+  second apart); a 4xx fails at once. Through a local proxy dropping connections: one or two drops recovered on
+  the next try, three gave "Qdrant is unreachable" after three tries.
+- Fallbacks name their reason, and each `/recall` writes one record to `logs/metrics` (result, seconds, search
+  tries, candidates, reranking outcome and seconds; never the query).
+- Checked through the production code path against a test instance: no token and a wrong token get 401; 7 of 7
+  date and channel filtered searches stayed inside their filter, reranking only permuted what the filter let
+  through, and a fallback kept the order exactly; the service stopped gave "unreachable" at once and reranking came
+  back when it restarted; the model unloaded gave "model not loaded" at once with nothing loaded, and reranking came
+  back when another job loaded it.
+- From inside the bot container, two synthetic queries end to end: 5.9 and 6.1 seconds with reranking (4.1 of it
+  the reranking), 1.8 seconds when the model was busy (fallback in 0.05). Real admin latency (p50, p95) will come
+  from `logs/metrics` once there are enough queries; there were none yet at deployment.
+
+Retrieval at depth (`depth.py`, every query set, 2,000 message hits per query, cheap orderings, no GPU). Most
+failures happen before reranking: in the quality run with reranking, 17 of the 18 who-and-when misses and 28 of the
+33 event misses were not among the 30 candidates at all, against 1 and 5 that the reranker had and left out.
+Candidate recall of the production order (best single hit) at depth:
+
+| set | at 10 | at 30 | at 50 | at 100 |
+|---|---|---|---|---|
+| fragment | 1.000 | 1.000 | 1.000 | 1.000 |
+| gist | 0.700 | 0.900 | 0.950 | 1.000 |
+| who and when | 0.425 | 0.600 | 0.750 | 0.900 |
+| event | 0.196 | 0.413 | 0.478 | 0.630 |
+
+Archive growth, same queries and labels (only queries whose answer lies inside the smallest slice; the slices are
+the messages since 1 December, 15 November, 1 November, 1 October, and all indexed, 26,698 to 54,063 vectors and
+1,685 to 3,090 conversations): under the production order the admins' missed incident falls 13, 16, 18, 21, 24;
+the median who-and-when rank 9 to 22; the median event rank 30 to 53. The decline follows the size of the pool, so
+at the full archive (about eight times today's index) such answers would be far outside any reranking window.
+
+Cheap orderings: BM25 alone is weak (event 0.02 at 30) and fused with the dense order it hurts events badly; sum of
+the three best hits helps who and when but loses exact quotations (fragment 0.82 at 30). Reciprocal rank fusion
+over a conversation's hits holds up as the archive grows (the incident at rank 1 to 3 in every slice, the median
+who-and-when rank 5 to 8) but loses exact quotations at the top (fragment 0.43 at 4). Interleaving the production
+order with that fusion keeps both: fragment 0.95 at 4 and 1.0 at 10, gist 0.95 and who and when 0.725 at 30
+(against 0.90 and 0.60), events 0.37 (against 0.41), and the incident at rank 2 to 5 as the archive grows. The
+reranker now reads that interleaved window; a fallback keeps the production order. End to end with reranking,
+against the plain top 30: gist 0.775 to 0.80 at 4, who and when 0.55 to 0.575 (MRR 0.444 to 0.523), events 0.283
+to 0.326, fragment and the real queries unchanged at 1.0, latency the same (median 6 to 7 seconds). Deployed
+2026-12-30.
+
+No reranking model is downloaded on the GPU host (none was cached), so a small cross-encoder could not be tried
+without a new acquisition; see the model program proposals, revision 1b.

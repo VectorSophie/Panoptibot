@@ -44,6 +44,49 @@ What changed since the first version, from the pipeline and report reviews ([Obs
 - Retrieval: the admins' own queries now have an intake (`experiments/recall_eval`, `real_queries.json`).
   Proposal 3.2 decides from them, not from synthetic queries alone.
 
+## 1b. Revisions (2026-12-30): two ranking problems
+
+Two needs have become concrete, and they are different problems. Neither may borrow the other's labels.
+
+Contextual retrieval ranking (`/recall`). Measured in
+[recall_eval](../../../experiments/recall_eval/README.md#in-production-and-the-archive-growth-problem-2026-12-30):
+with the same queries and labels, the admins' missed incident fell from rank 13 to 24 as the indexed history
+doubled, and most misses (17 of 18 who-and-when, 28 of 33 event) are candidate misses that the generative reranker
+never sees. The reranker works inside its window (who and when 0.33 to 0.58 at 4) but needs the model idle, so it
+is opportunistic. What exists now without training: an interleaved candidate window (production order and hit
+fusion) that holds up as the archive grows, and the opportunistic reranker. Proposals:
+
+- An always-available reranker between search and the generative judge: a small cross-encoder or late-interaction
+  model reading the query and a conversation's passages, on CPU or a fraction of a GPU. The objective is ranking
+  whole conversations against a fuzzy query, which is not the conversation-assignment task where the earlier
+  learned models failed (message to conversation membership). First step, inference only: compare one or two
+  pretrained rerankers on the known-item sets for quality and latency. None is on the GPU host, so this needs an
+  approved download (a few hundred MB to about 1 GB).
+- If a pretrained reranker falls short: fine-tune it on authorised public retrieval data and evaluate on the
+  known-item sets. Distilling the generative reranker's marks on this server's conversations is training on
+  Discord content and needs the decision in section 2.
+- Evaluation stays on the known-item sets at growing archive slices with identical labels, reports candidate
+  recall and reranking separately, and adds the admins' real queries as they come.
+
+Editorial preference ranking (the Weekly Observer). Measured in
+[observer_wrapped](../../../experiments/observer_wrapped/README.md#after-the-admins-chose-approach-a-2026-12-30):
+absolute model ratings put most conversations at the same value; listwise choice kept no control but picks a steady
+fraction of whatever it sees, even an all-ordinary pool; pairwise answers depend on order a third of the time;
+Bradley-Terry against synthetic controls sets the bar at the floor. The only bar that varied with the week and let
+no control through was a comparison, in both orders, against an example the admins chose. So:
+
+- Supervision is human preference: the admins' marks on cards (kept, cut, should have been in) become pairwise
+  preferences within a week, and the examples they single out become references. Proposal 3.4 starts from these.
+- Until there are enough marks, the production rule is the reference comparison, and the reference set grows from
+  the marks; a learned preference model (Bradley-Terry or a small pairwise head on the shared representation) is
+  justified only when it predicts held-out marks better than the reference rule.
+- Diversity and novelty stay explicit rules after scoring (one card per family of fact, nothing featured in the last
+  four issues), not something a model learns.
+- Controls stay in every evaluation: synthetic mundane items and the week's rejected conversations, to show that a
+  rule can reject.
+
+Both rankings can share the frozen encoder of section 3.6 with separate heads; neither is trained yet.
+
 ## 2. The decision that gates training
 
 Roadmap principle 7 says no training on Discord content without explicit authorisation. Every proposal below that
@@ -80,7 +123,7 @@ humiliation. Its false-negative rate, meaning harmful material let through, is u
 - Cost: under one GPU-hour per run. The value is a cheaper, calibrated and auditable screen whose threshold can be
   tuned for recall.
 
-### 3.2 Retrieval: decide from the known-item evaluation
+### 3.2 Retrieval: decide from the known-item evaluation (see revision 1b)
 
 `experiments/recall_eval` compares dense, top-3 aggregation, BM25, hybrid fusion and parsed filters. Next:
 
@@ -100,7 +143,7 @@ reactions, laughter and lore novelty. The task predicts whether evidence arrives
 - Baselines: Chronicle's evidence counts at the same horizon, and prominence alone. A model that cannot beat
   prominence is not worth deploying.
 
-### 3.4 Editorial interestingness: collect, then learn
+### 3.4 Editorial interestingness: collect, then learn (see revision 1b)
 
 The review log records drops, regenerations and edits with notes. Pairwise preferences (kept over dropped within an
 issue) are the natural supervision.

@@ -116,6 +116,89 @@ next.
   hide failed cards and count them; both comparison pages show whether each version shares the original's input;
   `observer build` refuses a week that has not ended.
 
+## After the admins chose approach A (2026-12-30)
+
+The admins preferred approach A (minimal) and made it the default direction; it is now `observer build`'s default
+layout (`panoptibot/observer/minimal.py`). The four variants above stay as they were reviewed.
+
+Captions. The W48 minimal draft called a member's return after several months their first message ever: the templates
+were keyed on a fact's kind, and kind "people" holds a newcomer, a return or a surge. Captions now live in
+`cards.caption`, keyed on the fact's identity, with a synthetic case for every identity `facts.py` can produce. The
+audit of every fact candidate in the five weeks found the old templates wrong or silent on six: the W48 return
+(shown), a surge (would have read "first message ever"; not selected), four first replies between two members and
+one server milestone (dropped because their fields did not fit), and one `year_ago` whose cited message was the
+first use of a rising term, older than the week (the fact now cites only messages from that week). The archive
+covers the server from its first day (153 of 166 channels have their first archived message within a day of their
+creation, the rest within 30; one five-day gap, in October 2025), so "first" and "in N days" claims are real
+history, limited only by excluded channels and withheld members.
+
+Selection without absolute scores (`rank.py`, the five frozen weeks, 6,880 short calls). Every candidate was shown
+the same way (members' lines, or a fact's caption), with controls: four synthetic mundane exchanges and two dull
+synthetic statistics, the same every week, and per week the two duller conversations the discovery step rejected.
+
+| week | pool | absolute (strength 2+) | listwise, majority of 3 | Bradley-Terry vs controls, 0.8 | calibrated bar | beats the admins' example both ways |
+|---|---|---|---|---|---|---|
+| W48 | 83 | 37 | 13 | 56 | 8 | 6 |
+| W49 | 65 | 26 | 7 | 47 | 14 | 3 |
+| W50 | 89 | 40 | 22 | 75 | 53 | 6 |
+| W51 | 55 | 17 | 8 | 34 | 10 | 2 |
+| W52 | 81 | 33 | 13 | 58 | 36 | 5 |
+
+- Absolute ratings follow the pool's size, and approach D's rule (win half the comparisons) keeps 38 to 73.
+- Bradley-Terry strengths against the synthetic controls keep most of every pool: almost anything beats "brb
+  dinner". The controls are too weak to be a bar, and calibrating one bar on that scale (fitted, week left out, to
+  separate listwise picks from rejected conversations) swings from 8 to 53, so the scale is not stable across weeks.
+- Listwise choice kept no control in any week, but it picks a steady 11 to 25 percent of whatever it is shown: on a
+  pool of only ordinary items (13 to 17, controls and rejected conversations) it still picked 2 to 4. Its picks
+  agree only partly between shuffles (Jaccard 0.37 to 0.57). That is a habit of proportion, not abstention.
+- Pairwise answers depend on order: the same pair shown both ways agreed 62 to 70 percent of the time. Asking both
+  orders cancels the bias on average and adds noise.
+- The admins' two W51 examples: a local model found the first among the candidates (the second only on a
+  wider search, see below). Absolute ratings kept the first example; listwise and the calibrated bar did not.
+- Compared with the first example in both orders, a candidate counted as above the bar when it won both: 2 to 6 a
+  week, varying with the week, and no control passed (winning one order instead let 2 to 4 controls through). That
+  is the only bar here a person chose, and it is one example; it is the production rule until the admins' marks
+  give more (`references.json`, private, message ids). A wider search found the second example too (publishable, its
+  observation had failed a check); with two references a conversation is chosen when it beats at least half.
+- The rebuilt drafts (fresh builds after the screening fix, so not the frozen input above): 4, 0, 5, 3 and 7
+  conversations for W48 to W52, 11, 4, 9, 7 and 9 cards, 91, 0, 95, 62 and 138 generated words. W49 has no
+  conversation above the bar; whether that is right is for the admins' marks.
+- Facts in production: statistical interest at or above the floor, not featured in the last four issues, at most
+  one per family of fact (an expression card, a people card, a pairs card...), so the number follows how many different kinds of thing happened.
+
+Screening (`screen_check.py`). The screen names lines by their number in the context it saw, and a fact's context
+numbers its quoted message and four neighbours either side 1 to 9, while the fact's own lines start at 1. The
+numbers were applied to the fact's own lines, so a screen that excluded the quoted message itself (usually line 5)
+excluded nothing. In the original drafts 13 facts kept a message their screen had excluded, and four sections
+quoted it word for word: W50 section 6, and W52 sections 3, 6 and 7, which includes two of the admins' three
+cases. The 2026-12-29 audit missed this because it used the same numbers. Fixed in `editor.screen`
+(`unsafe_ids`, from the screen's own context) and everywhere downstream; older stores fall back to excluding all of
+a fact's lines. A second route: the editor's read saw every line of an excerpt, screened-out ones included, and its
+hook went to the writer, as did the conversation's title and description, which are written from the whole
+conversation. Over the 33 original sections whose item had screened-out lines, the local model judged that 8
+reveal screened-out content (the four quotations and four paraphrases: W48 section 8, W49 section 8, W50 section 7,
+W51 section 10) and that the title, description or hook carried it in 12; in none did the screen's written reason
+ask for more than its structured fields. Those are a model's readings, not ground truth; every flagged section is
+on the private screening cases page for a person to read. The read and the writer now see neither screened-out
+lines nor generated titles and descriptions; the minimal layout never gave them the latter.
+
+The admins' three cases, resolved: W49 section 8 (a conversation): no quotation of a screened-out
+line, but the model judges the text alludes to them and the title, description or hook carried them, which is the
+description route. W52 sections 6 and 7 (most-reacted messages): each
+quoted the very message its screen excluded, the numbering bug. In all three the screen's written reason and its
+structured fields agree; the leak was downstream of the screen.
+
+Disagreements between screening runs (the second, sampled opinion on 273 candidates of the original drafts). The
+61 disagreements counted on 2026-12-29 are all one direction: the main screen kept the item out and a repeat would
+have published it. A reject-on-any-disagreement rule changes none of those. It would add 12 exclusions, items the
+main screen let through and a repeat did not, and all 12 were selected in the drafts. By the main screen's own
+categories, 8 of them touch a severe area (self-harm, mental health, health, private details, grief, trauma, illegal
+activity) and 4 are editorial judgement calls (humiliation, romance, personal disclosure). Whether any of the 12 is
+a false exclusion needs a person: the draft review pages mark each with a badge ("a second screening said
+not publishable"). Not adopted. Recommended: keep
+out on any dissent only where the main screen names a severe category (8 items in five weeks), and decide editorial
+ones by the main screen with the review marks.
+
 ## Limits
 
 One sample per approach and week, five weeks, one model for most of it. Every judgement above that is not a count

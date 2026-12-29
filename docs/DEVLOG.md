@@ -622,3 +622,43 @@ and reviews now live in one record: [decisions.md](decisions.md).
   not loaded, mostly fallback under heavy use of the model.
 - Screening: nothing in any stored issue or variant draws on kept-out material. The 61 second-opinion disagreements
   are spread over every category (43 split one of two); no change to the screen before the admins' marks.
+
+## 2026-12-30, approach A in production, reranking deployed, a screening bug
+
+- The admins chose approach A (minimal) as the Observer's direction and approved opportunistic reranking for
+  `/recall`. Decisions and their state are in [decisions.md](decisions.md).
+- `/recall` reranking is deployed. Before that: the GPU host's service now declines at once when other work uses
+  the model (vLLM's own request counts, read from the backend port, which cannot load a model), Qdrant search
+  retries transient failures up to three times, fallbacks name their reason, and each query writes a metrics record
+  without its text. Permissions, filters, fallback order, concurrency and recovery (service stopped, Qdrant
+  connections dropped, model unloaded) were checked through the production code path against a test instance.
+- Retrieval at depth over growing slices of the archive, same queries and labels: under the production order the
+  admins' missed incident falls from 13 to 24 as the index doubles, and most misses are candidates the reranker
+  never sees (17 of 18 who-and-when, 28 of 33 event). Reciprocal rank fusion over a conversation's hits holds up as
+  the archive grows but loses exact quotations; the two interleaved keep both, and the reranker now reads that
+  window (who and when 0.55 to 0.575 at 4, events 0.283 to 0.326, the rest unchanged). No reranking model is on the
+  GPU host, so a cheap always-available reranker waits on a download decision.
+- Captions: a W48 return after several months was called a first message because the templates were keyed on the
+  fact's kind. They are keyed on the fact's identity now, in production, with a synthetic case per identity; the
+  audit found five more facts captioned wrongly or dropped, and a `year_ago` fact citing an older message.
+- Screening: for a fact quoting one message, the screen's excluded line numbers were applied to the wrong
+  numbering, so excluding the quoted message excluded nothing. Four sections of the original drafts quoted such a
+  message, two of them among the three cases the admins named; the third case leaked through generated descriptions,
+  which the editor's read and the writer saw. The 2026-12-29 entry above ("nothing draws on kept-out material") was
+  wrong for the same reason. Exclusions are now recorded by message id, and the read and the writer see neither
+  screened-out lines nor generated titles and descriptions. A reject-on-any-dissent rule would add 12 exclusions in
+  five weeks (8 in severe categories); not adopted, a narrower rule is proposed.
+- Selection without absolute scores, on the five frozen weeks with synthetic and real controls: listwise choice
+  rejects controls but picks a steady fraction of anything it sees; pairwise strengths against synthetic controls
+  set the bar at the floor; a comparison in both orders with the admins' own example kept 2 to 6 a week and no
+  control. `observer build` now makes the minimal layout by default with that rule (the admins' two W51 examples as
+  references) and facts by interest, novelty and one per family; the old prose drafts are frozen as a baseline and
+  W48 to W52 were rebuilt: 4, 0, 5, 3 and 7 conversations, 11, 4, 9, 7 and 9 cards, 91, 0, 95, 62 and 138 generated
+  words. W49 has no conversation above the bar. The admins' first example is in W51; the second has no card, its
+  observation failing the grounding checks.
+- Synthetic claim verification: the local model without thinking caught all 43 perturbed claims (attribution,
+  number, order, cause, first) with 1 false alarm in 43; with thinking it was more lenient about causes. Kept apart
+  from human judgements.
+- The model program proposals gain a revision for the two ranking problems (contextual retrieval, editorial
+  preference), kept apart.
+- Stage 1, second night pending; first night's coverage: 14,593 of 67,372 messages in the window (22 percent).

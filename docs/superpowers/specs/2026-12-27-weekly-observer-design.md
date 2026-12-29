@@ -211,6 +211,28 @@ pairwise comparison), as cards rendered for review and as Discord messages. It a
 message count difference to a draft built before the week ended. Production still keeps the old writer, and the
 originals and every earlier variant are kept.
 
+Choice of approach (admins, 2026-12-30). Approach A (minimal) is the default direction: minimal generated prose,
+short contextual introductions, the members' original exchanges, statistical observations and historical
+comparisons, charts, compact cards that read on their own, short names where unambiguous, a restrained presentation
+that lets discoveries speak for themselves. Selection is to improve independently of the presentation, without
+inheriting the first drafts' fixed quotas, toward more analytical discoveries over time: historical callbacks,
+individual habits, cultural developments, unusual interactions, changes against earlier behaviour. Implemented the
+same day as `observer build`'s default layout (`panoptibot/observer/minimal.py`, the experiment's
+[follow-up](../../../experiments/observer_wrapped/README.md#after-the-admins-chose-approach-a-2026-12-30)): the
+selection compares conversations with the admins' own reference examples, since absolute ratings, listwise choice
+and pairwise strengths against synthetic controls did not give a stable bar; facts are chosen by interest, novelty
+and one per family. The W48 caption error the admins found (a return after several months called a first message) was a
+template keyed on the fact's kind; captions are now keyed on the fact's identity. The first drafts' prose remains
+available as `--layout sections` and in the baselines.
+
+Screening, found 2026-12-30. For a fact quoting a single message the screen saw the message with its neighbours, and
+the line numbers it excluded were applied to the fact's own numbering, so excluding the quoted message itself
+excluded nothing; four draft sections quoted such a message, two of them among the admins' three cases. Separately,
+the editor's read saw screened-out lines and its hook went to the writer, as did generated titles and descriptions
+written from the whole conversation; the local model reads four more draft sections as paraphrasing screened-out
+lines through that route. Exclusions are now recorded and applied by message id, and no step that writes published
+text sees screened-out lines or text generated from material the screen did not see.
+
 ## 7. Analytical reports: limits and changes (2026-12-28)
 
 Lore Evolution.

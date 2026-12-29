@@ -4,7 +4,7 @@ What the admins have approved, what still needs their decision, what only their 
 waits on which. Updated whenever one of these changes; the history of each item is in [DEVLOG](DEVLOG.md). Private
 content never appears here.
 
-Last updated 2026-12-29.
+Last updated 2026-12-30.
 
 ## Approved and done
 
@@ -25,6 +25,10 @@ Last updated 2026-12-29.
 | 2026-12-28 | Fix the coverage indicator and the duplicated message | fixed with regression tests and deployed |
 | 2026-12-29 | Investigate the Observer's editorial architecture: discovery before narration, a modular Wrapped-like issue, four substantially different approaches, the comparison's defects, a bounded comparison of the larger local models | done: [publication experiment](../experiments/observer_wrapped/README.md); formats and model comparison pages in the bundle. Defects traced (prose inside JSON strings cut at quotations; W52's original built before the week ended) and guarded. Production writer unchanged; originals and every earlier variant kept |
 | 2026-12-29 | Implement `/recall` reranking with automatic fallback, disabled until measured | done and measured ([results](../experiments/recall_eval/README.md#reranking-integrated-measured-2026-12-29)); not enabled |
+| 2026-12-30 | Opportunistic reranking in `/recall`: never load the model, decline when busy, retry Qdrant, verify, deploy with rollback, record aggregates | deployed 2026-12-30 ([measurements](../experiments/recall_eval/README.md#in-production-and-the-archive-growth-problem-2026-12-30)): declines in 0.01 to 0.02 s when other work uses the model, Qdrant retried up to three times, permissions, filters, fallback order, concurrency and recovery checked; the reranker reads an interleaved window that holds up as the archive grows; one metrics record per query, never the query. Rollback: drop-in removed and `RECALL_RERANK=0`; images `rollback-621b1ba`, `rollback-a209b44` |
+| 2026-12-30 | Approach A (minimal) as the Observer's default direction | `observer build` makes the minimal layout by default; conversations chosen against the admins' reference examples, facts by interest, novelty and one per family; captions keyed on the fact's identity (the W48 return fixed, five more errors found and fixed). Next private issues built: see the review list |
+| 2026-12-30 | Resolve the three screening cases and look for leaks independently | done: two quoted the very message the screen excluded (screened line numbers were applied to the wrong lines for facts), one leaked through generated descriptions; both routes fixed. The 2026-12-29 enforcement audit was wrong (same numbering). [Details](../experiments/observer_wrapped/README.md#after-the-admins-chose-approach-a-2026-12-30) |
+| 2026-12-30 | Synthetic claim-verification cases while marks are outstanding | done ([results](../experiments/claim_check/README.md)): the local model without thinking caught all 43 perturbations with 1 false alarm in 43; kept apart from human judgements |
 | 2026-12-29 | Editorial correction of the Observer's writing: try several genuinely different approaches on the same material, keep the originals, put the alternatives in the review bundle | done: six versions per week beside the original and `headlines-v2`, in a blind comparison page in the bundle; causes measured ([style experiment](../experiments/observer_style/README.md)). Production writer unchanged until your choice |
 
 ## Decisions still needed
@@ -33,8 +37,8 @@ Last updated 2026-12-29.
 |---|---|---|
 | Apply the Timeshift exclusion (needs root; the two commands are below) | yes, before stage 2 | expansion stage 2 headroom |
 | Stage 2 (July to September 2026) | only after stage 1's report and a review of the reconciliation at its seams | Observer for those weeks |
-| Enable reranking in `/recall` (restart the GPU host's query service with `RERANK_SERVE=1`, set `RECALL_RERANK=1` for the bot) | yes: it never makes the model load, falls back at once when the model is not loaded, and costs about 4 to 6 seconds when it is. Expect it to fall back during the nightly run and other heavy use of the model | event-level retrieval |
-| Which publication approach the Observer takes | from your marks on the formats comparison (the earlier style comparison approved none) | any further issue, and publishing |
+| Keep an item out when any screening run dissents and the main screen names a severe category (self-harm, mental health, health, private details, grief, trauma, illegal activity); repeats would first need to store their categories | yes: 8 items in five weeks of drafts, all of them selected; editorial categories stay with the main screen and your marks | nothing while publishing is off |
+| Download one or two small pretrained rerankers (a few hundred MB to about 1 GB on the GPU host) for an inference-only comparison | yes, when convenient: candidate misses, not reranking, are most of `/recall`'s failures, and the generative reranker is only available when the model is idle | an always-available reranking stage |
 | Training on Discord content ([model program proposals](superpowers/plans/2026-12-27-model-program-proposals.md), section 2) | option 2, after you review the updated proposals | every learned model |
 | Publishing any Observer issue | not before the review below | all public posting |
 
@@ -68,9 +72,11 @@ Storage, first investigated 2026-12-28 (nothing deleted then):
 |---|---|---|
 | The five draft issues, through their review pages or the offline document (`review-bundle.html`, one file with every page; `notes` imports its single save) | the first reference labels for selection, interestingness, the screen, the narrator, interpretation and missing material | started by the admins 2026-12-28. Feedback so far: all five headlines follow one three-part list formula, W49 and W50 most alike (2026-12-28); the writing as a whole is AI-shaped, overproduced and too long (2026-12-29, recorded in the [spec](superpowers/specs/2026-12-27-weekly-observer-design.md#6-review-of-the-pipeline-2026-12-28)). No notes imported yet |
 | Style comparison (in the bundle: per week, eight versions of the same material under shuffled letters, with the key folded away) | which writing approach goes into production, and the first labels for the narrator | reviewed 2026-12-29: none approved, plain the closest start (recorded in the [spec](superpowers/specs/2026-12-27-weekly-observer-design.md#6-review-of-the-pipeline-2026-12-28)); marks not imported |
-| Formats comparison (in the bundle: per week, the original and four card-based approaches, blind, each also shown as Discord messages) | which publication approach to develop, and whether an issue with little generated prose works | waiting |
+| Formats comparison (in the bundle: per week, the original and four card-based approaches, blind, each also shown as Discord messages) | which publication approach to develop, and whether an issue with little generated prose works | reviewed 2026-12-30: approach A chosen as the default direction; marks not imported |
+| The next issues (W48 to W52 rebuilt in the minimal layout; marks on each card, the left-out list and the issue as a whole) | whether the reference-example selection picks what you would, which becomes the preference labels and more reference examples | built 2026-12-30, waiting |
+| Screening cases page (in the bundle, Audit: your three cases and the five other draft sections the leak check flagged) | whether the local model's reading of a leak is right | waiting |
 | Model comparison (in the bundle: ten frozen conversations and two weeks of stories, per model, blind) | whether the remaining problems are partly the model's | waiting |
-| Screened-out material (ten per issue shown first) | the screen's false-positive rate, which decides whether it is too aggressive | waiting. The second screening opinion ran 2026-12-28: of 273 candidates screened again (two samples each), 61 kept out were found publishable at least once and 12 selected were found unpublishable at least once. Those are shown first; a model's disagreement, not a label. Of the 61, 43 were found publishable in one of two repeats and 17 in both; 47 are conversations. They spread over every category, most often humiliation (43 of 140 kept out for it), private details (20 of 60) and romance (23 of 102), and also self-harm (11 of 43) and mental health (10 of 47), where a repeat's yes changes nothing. No change to the screen before your marks; if one comes, the safer rule is to keep out whatever any run keeps out. Enforcement checked across every stored issue and variant (327 pieces, 182 quotations): none draws on kept-out material |
+| Screened-out material (ten per issue shown first) | the screen's false-positive rate, which decides whether it is too aggressive | waiting. The second screening opinion ran 2026-12-28: of 273 candidates screened again (two samples each), 61 kept out were found publishable at least once and 12 selected were found unpublishable at least once. Those are shown first; a model's disagreement, not a label. Of the 61, 43 were found publishable in one of two repeats and 17 in both; 47 are conversations. They spread over every category, most often humiliation (43 of 140 kept out for it), private details (20 of 60) and romance (23 of 102), and also self-harm (11 of 43) and mental health (10 of 47), where a repeat's yes changes nothing. A reject-on-any-dissent rule changes none of the 61; it would add the 12 (8 in severe categories), see the decision above. The enforcement check reported on 2026-12-29 (none draws on kept-out material) was wrong: it used the same misapplied line numbers as the drafts. Rechecked 2026-12-30 by message id: four draft sections quoted a screened-out message, and the local model reads four more as paraphrasing screened-out lines (on the screening cases page) |
 | Lore: about thirty expressions shown first | which "internet vocabulary" means something here, which unrecognised words are the server's own; sets the specificity threshold | waiting |
 | Chronicle and Atlas pages | whether "mattered" and the activity-normalised ties match the admins' sense of the server | waiting |
 | Real `/recall` questions | the only real retrieval evaluation (`experiments/recall_eval`, private `real_queries.json`) | two recorded 2026-12-28 (a paired found and missed query); more are welcome, each with the message you wanted |
@@ -82,14 +88,12 @@ judgments, separately from review notes.
 
 ## What waits on what
 
-- Learned selection, interestingness, a claim-level checker, and any change to the narrator's voice: the draft
-  review.
+- Learned selection, interestingness and more reference examples: marks on the next issues. The claim checker on
+  real text: the same marks (its synthetic evaluation is done).
 - Measuring the screen and changing its strictness: the screened-out review.
 - The Lore threshold and the expression classifier: the Lore review.
-- Retrieval changes beyond the deployed narrowing: real `/recall` questions.
+- Retrieval: real `/recall` questions, and the reranker download above.
 - Significance forecasting (proposal 3.3): expansion stages, then training authorisation.
 - Retrospective issues for older weeks (mandate phase D): expansion coverage of those weeks.
-- The Observer's production approach: your marks on the formats comparison.
 - Stage 2: stage 1's report (after its remaining nights) and your decision.
-- On the roadmap, after the draft review gives a reference set: the meaning-level claim check.
 - Training stays on hold; publishing stays disabled.
