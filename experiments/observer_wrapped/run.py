@@ -47,6 +47,7 @@ from panoptibot.observer import cards as CD          # noqa: E402
 from panoptibot.observer import compare as CP        # noqa: E402
 from panoptibot.observer import editor as ED         # noqa: E402
 from panoptibot.observer import issue as OI          # noqa: E402
+from panoptibot.observer import minimal as MN        # noqa: E402
 from panoptibot.observer import writer as W          # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("observer_style", Path(__file__).parent.parent / "observer_style" / "run.py")
@@ -58,53 +59,8 @@ DISCOVERY = "wrapped-discovery"
 TEMPERATURE = 0.7
 POOL_D = 12                  # candidates compared pairwise per week (both orders): 132 short calls
 
-# The two examples are synthetic (not from the server), in the shape the admins described.
-DISCOVER = """Below is a conversation from a private Discord server of friends, already checked as fine to
-feature in their weekly recap. Lines are numbered. Names are the short names the members go by.
-
-Decide whether it holds one specific thing the friends would enjoy seeing again, and say what it is. That's an
-observation, not a summary: "turns out one of them has been saying another's name wrong for two years and nobody
-said anything", or "someone asked for gym advice and got a list of snacks". Most conversations don't have one, and
-being long or busy doesn't count.
-
-Return JSON:
-- worth_including: true or false
-- observation: the thing in one plain sentence of at most 25 words, with names from the lines, no quotation marks,
-  nothing the lines don't show. Empty if not worth including.
-- grounding: the [numbers] of the lines that show it
-- format: "exchange" if a few lines read well as they are, "observation" if the sentence is enough, "narrative" if
-  it takes a few sentences to tell, "distinction" if the point is a funny difference between people or things
-- exchange: up to 8 [numbers], in order, of nearby lines that work as a short exchange on their own; empty if none
-- needs_setup: true if the exchange makes no sense without the observation
-- strength: 0 nothing, 1 mildly nice, 2 good, 3 they'll bring it up again
-- why_not: if not worth including, a few words saying why
-
-Context: {context}
-Lines:
-{lines}"""
-DISCOVER_SCHEMA = {"type": "object", "properties": {
-    "worth_including": {"type": "boolean"}, "observation": {"type": "string", "maxLength": 240},
-    "grounding": {"type": "array", "items": {"type": "integer"}},
-    "format": {"type": "string", "enum": ["exchange", "observation", "narrative", "distinction"]},
-    "exchange": {"type": "array", "items": {"type": "integer"}, "maxItems": 8},
-    "needs_setup": {"type": "boolean"}, "strength": {"type": "integer", "minimum": 0, "maximum": 3},
-    "why_not": {"type": "string", "maxLength": 120}},
-    "required": ["worth_including", "observation", "grounding", "format", "exchange", "needs_setup", "strength",
-                 "why_not"]}
-
-GROUNDED = """Numbered lines from a group chat, and a sentence someone wrote about them. Does the sentence say only
-what the lines show?
-supported: everything in it is shown by the lines
-partly: the gist is right, but a detail isn't shown or is off
-unsupported: the lines don't show it, or it gets them wrong
-Return JSON: verdict, and problem (a few words; empty if supported).
-
-Sentence: {sentence}
-Lines:
-{lines}"""
-GROUNDED_SCHEMA = {"type": "object", "properties": {
-    "verdict": {"type": "string", "enum": ["supported", "partly", "unsupported"]},
-    "problem": {"type": "string", "maxLength": 160}}, "required": ["verdict", "problem"]}
+DISCOVER, DISCOVER_SCHEMA = MN.DISCOVER, MN.DISCOVER_SCHEMA     # in production since 2026-12-30 (same text)
+GROUNDED, GROUNDED_SCHEMA = MN.GROUNDED, MN.GROUNDED_SCHEMA
 
 PROSE = """{style}
 
