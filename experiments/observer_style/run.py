@@ -82,8 +82,9 @@ SHAPES = {
     "plain": "Write the most understated version possible. Almost no narrator: short plain sentences saying what "
              "happened and who was involved, with their own lines quoted. No jokes or commentary of your own. About "
              "100 to 250 words, shorter is fine. The headline can be plain.",
-    "quotes": "Build it around the members' own lines. For each thing worth including, a sentence or two of setup, "
-              "then the line or lines. A loose list is fine. Keep your own words few. At most about 350 words.",
+    "quotes": "Build it around the members' own lines, quoted word for word in double quotes: most of the words "
+              "should be theirs. For each thing worth including, a sentence of setup if it needs one, then the line "
+              "or lines. Keep your own words few. At most about 350 words.",
     "sections": "Write one short section for each item, in the order given, each with a heading of at most 6 words. "
                 "Most sections need 20 to 70 words.",
 }
