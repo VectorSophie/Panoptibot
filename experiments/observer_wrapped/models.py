@@ -144,6 +144,22 @@ async def check() -> dict:
     return tally
 
 
+def measure() -> dict:
+    """Per model: story words and the style experiment's regex habit counts per 100 words (counts only)."""
+    sys.path.insert(0, str(Path(__file__).parent.parent / "observer_style"))
+    import habits as H
+    rows = {}
+    for store in sorted((root() / "variants").glob("models-*")):
+        texts = [k["text"] for w in WR.weeks(store) for k in OI.load_issue(store, w).get("cards", [])
+                 if k.get("ok") and k.get("text")]
+        prof = H.per_100(H.profile(texts, ""))
+        rows[store.name[7:]] = {"stories": len(texts), "words": sum(len(t.split()) for t in texts),
+                                **{k: prof[k] for k in ("numbers_in_prose", "quotes", "em_dash", "semicolon",
+                                                        "punchline_closers", "fragments", "personified")}}
+    OI._write(root() / "model_compare" / "measure.json", json.dumps(rows, indent=1))
+    return rows
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "freeze":
@@ -152,5 +168,7 @@ if __name__ == "__main__":
         print(json.dumps(asyncio.run(run(sys.argv[2]))))
     elif cmd == "check":
         print(json.dumps(asyncio.run(check())))
+    elif cmd == "measure":
+        print(json.dumps(measure()))
     else:
         sys.exit(__doc__)
