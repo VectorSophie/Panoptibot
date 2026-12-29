@@ -112,3 +112,43 @@ query, 3,360 calls and 632 model-seconds for the 168 queries (about 0.19 s each,
 
 Deploying it means `/recall` depends on the GPU host's model being loaded at question time. That needs a fallback
 to the present order and a latency budget, so it is a decision for the admins ([decisions](../../docs/decisions.md)).
+
+## Reranking integrated, measured (2026-12-29)
+
+Approved by the admins as an experiment, disabled in production until they see these numbers. The bot asks the GPU
+host's query service (`POST /rerank`, only when that service is started with `RERANK_SERVE=1`) to mark its top 30
+conversations, sending only ids; the service reads the passages through the views and answers only if the model is
+already loaded in llama-swap, two requests at once, within 20 seconds. On anything else the bot keeps its own order
+and its note says so (`RECALL_RERANK=1` turns it on; it is off). `integration.py` runs each query the production
+way (embedding, Qdrant, grouping by active conversation) and then through the bot's client against a test instance
+of the service on another port, so the production service was not touched.
+
+Quality (all sets of `rerank.py`, the model idle otherwise):
+
+| set | n | r@4 before | r@4 after, top 20 | r@4 after, top 30 | MRR before | MRR after, top 30 |
+|---|---|---|---|---|---|---|
+| real (the admins' pair) | 2 | 0.500 | 0.500 | 1.000 | 0.521 | 1.000 |
+| fragment | 40 | 1.000 | 1.000 | 1.000 | 0.938 | 0.975 |
+| gist | 40 | 0.600 | 0.775 | 0.825 | 0.505 | 0.685 |
+| who and when | 40 | 0.325 | 0.525 | 0.525 | 0.265 | 0.465 |
+| event | 46 | 0.130 | 0.283 | 0.326 | 0.113 | 0.262 |
+
+The admins' missed incident now sits at rank 24 before reranking, outside a top-20 window: 11 of the 23
+conversations above it start before the 30-day window, so stage 1's older history pushed it down (it was 15 on
+2026-12-28). With 30 candidates it comes first, and the window is now 30. Both real queries stay as regression
+examples.
+
+Latency and failure (top 30 unless stated; seconds the bot waits for the reranking, on top of the search):
+- Idle, one query at a time: median 4.3, at most 4.7. The full quality run: median about 6, p90 about 7.8; 1 of
+  168 ran past the 20-second budget and kept its order.
+- Two at once: median 6.1. Four at once: 4 of 9 refused at once as busy (503) and kept their order, the rest
+  answered within 6.6.
+- A 2-second budget on the bot side: all 9 kept their order after exactly 2.0 seconds.
+- Model not loaded: all 9 kept their order immediately (0.0 seconds); nothing was loaded.
+- Contention (top 20, while discovery for the Observer kept 8 long reasoning requests running on the same model):
+  one at a time, 4 of 9 hit the 20-second budget; four at once, all 9 fell back. The nightly run uses the same
+  model, so during the night reranking will mostly fall back.
+
+A Qdrant request failed once during these runs (the tailnet drops a connection now and then). `R.search` in
+production does not retry, so `/recall` would answer "Qdrant is unreachable" for that question; the benchmark now
+retries as the evaluation does.

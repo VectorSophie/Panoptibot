@@ -23,6 +23,8 @@ Last updated 2026-12-29.
 | 2026-12-28 | Expansion stage 1 (October 2026 to the boundary), conditionally | conditions met (performance baseline and lanes, storage, migration and backups); armed in the nightly unit from 2026-12-29 04:00 KST, inside the 3-hour budget. First night: the nightly run took 17 minutes, then the stage assigned 16,622 of 69,446 messages in 2 h 36 min in 12 lanes. Not beyond stage 1 without a report |
 | 2026-12-28 | Real `/recall` queries as paired regression examples | recorded privately with incomplete relevance marked as such |
 | 2026-12-28 | Fix the coverage indicator and the duplicated message | fixed with regression tests and deployed |
+| 2026-12-29 | Investigate the Observer's editorial architecture: discovery before narration, a modular Wrapped-like issue, four substantially different approaches, the comparison's defects, a bounded comparison of the larger local models | done: [publication experiment](../experiments/observer_wrapped/README.md); formats and model comparison pages in the bundle. Defects traced (prose inside JSON strings cut at quotations; W52's original built before the week ended) and guarded. Production writer unchanged; originals and every earlier variant kept |
+| 2026-12-29 | Implement `/recall` reranking with automatic fallback, disabled until measured | done and measured ([results](../experiments/recall_eval/README.md#reranking-integrated-measured-2026-12-29)); not enabled |
 | 2026-12-29 | Editorial correction of the Observer's writing: try several genuinely different approaches on the same material, keep the originals, put the alternatives in the review bundle | done: six versions per week beside the original and `headlines-v2`, in a blind comparison page in the bundle; causes measured ([style experiment](../experiments/observer_style/README.md)). Production writer unchanged until your choice |
 
 ## Decisions still needed
@@ -31,8 +33,8 @@ Last updated 2026-12-29.
 |---|---|---|
 | Apply the Timeshift exclusion (needs root; the two commands are below) | yes, before stage 2 | expansion stage 2 headroom |
 | Stage 2 (July to September 2026) | only after stage 1's report and a review of the reconciliation at its seams | Observer for those weeks |
-| Contextual reranking in `/recall` | results in ([evaluation](../experiments/recall_eval/README.md#contextual-reranking-2026-12-28)): better on every set, worse on none (gist r@4 0.65 to 0.85, event 0.17 to 0.30, both real incidents found). Recommend building it behind a fallback to the present order when the GPU host's model is not loaded, with a latency check before deploying | event-level retrieval |
-| Which writing approach the Observer uses | from your marks on the style comparison. On the proxies, a cohesive recap (style-recap, or style-plain if you want less narrator) beats per-item sections, and reasoning stays on | any further issue, and publishing |
+| Enable reranking in `/recall` (restart the GPU host's query service with `RERANK_SERVE=1`, set `RECALL_RERANK=1` for the bot) | yes: it never makes the model load, falls back at once when the model is not loaded, and costs about 4 to 6 seconds when it is. Expect it to fall back during the nightly run and other heavy use of the model | event-level retrieval |
+| Which publication approach the Observer takes | from your marks on the formats comparison (the earlier style comparison approved none) | any further issue, and publishing |
 | Training on Discord content ([model program proposals](superpowers/plans/2026-12-27-model-program-proposals.md), section 2) | option 2, after you review the updated proposals | every learned model |
 | Publishing any Observer issue | not before the review below | all public posting |
 
@@ -65,8 +67,10 @@ Storage, first investigated 2026-12-28 (nothing deleted then):
 | review | what it gives | status |
 |---|---|---|
 | The five draft issues, through their review pages or the offline document (`review-bundle.html`, one file with every page; `notes` imports its single save) | the first reference labels for selection, interestingness, the screen, the narrator, interpretation and missing material | started by the admins 2026-12-28. Feedback so far: all five headlines follow one three-part list formula, W49 and W50 most alike (2026-12-28); the writing as a whole is AI-shaped, overproduced and too long (2026-12-29, recorded in the [spec](superpowers/specs/2026-12-27-weekly-observer-design.md#6-review-of-the-pipeline-2026-12-28)). No notes imported yet |
-| Style comparison (in the bundle: per week, eight versions of the same material under shuffled letters, with the key folded away) | which writing approach goes into production, and the first labels for the narrator | waiting |
-| Screened-out material (ten per issue shown first) | the screen's false-positive rate, which decides whether it is too aggressive | waiting. The second screening opinion ran 2026-12-28: of 273 candidates screened again (two samples each), 61 kept out were found publishable at least once and 12 selected were found unpublishable at least once. Those are shown first; a model's disagreement, not a label |
+| Style comparison (in the bundle: per week, eight versions of the same material under shuffled letters, with the key folded away) | which writing approach goes into production, and the first labels for the narrator | reviewed 2026-12-29: none approved, plain the closest start (recorded in the [spec](superpowers/specs/2026-12-27-weekly-observer-design.md#6-review-of-the-pipeline-2026-12-28)); marks not imported |
+| Formats comparison (in the bundle: per week, the original and four card-based approaches, blind, each also shown as Discord messages) | which publication approach to develop, and whether an issue with little generated prose works | waiting |
+| Model comparison (in the bundle: ten frozen conversations and two weeks of stories, per model, blind) | whether the remaining problems are partly the model's | waiting |
+| Screened-out material (ten per issue shown first) | the screen's false-positive rate, which decides whether it is too aggressive | waiting. The second screening opinion ran 2026-12-28: of 273 candidates screened again (two samples each), 61 kept out were found publishable at least once and 12 selected were found unpublishable at least once. Those are shown first; a model's disagreement, not a label. Of the 61, 43 were found publishable in one of two repeats and 17 in both; 47 are conversations. They spread over every category, most often humiliation (43 of 140 kept out for it), private details (20 of 60) and romance (23 of 102), and also self-harm (11 of 43) and mental health (10 of 47), where a repeat's yes changes nothing. No change to the screen before your marks; if one comes, the safer rule is to keep out whatever any run keeps out. Enforcement checked across every stored issue and variant (327 pieces, 182 quotations): none draws on kept-out material |
 | Lore: about thirty expressions shown first | which "internet vocabulary" means something here, which unrecognised words are the server's own; sets the specificity threshold | waiting |
 | Chronicle and Atlas pages | whether "mattered" and the activity-normalised ties match the admins' sense of the server | waiting |
 | Real `/recall` questions | the only real retrieval evaluation (`experiments/recall_eval`, private `real_queries.json`) | two recorded 2026-12-28 (a paired found and missed query); more are welcome, each with the message you wanted |
@@ -85,7 +89,7 @@ judgments, separately from review notes.
 - Retrieval changes beyond the deployed narrowing: real `/recall` questions.
 - Significance forecasting (proposal 3.3): expansion stages, then training authorisation.
 - Retrospective issues for older weeks (mandate phase D): expansion coverage of those weeks.
-- The Observer's production writer: your choice on the style comparison.
+- The Observer's production approach: your marks on the formats comparison.
 - Stage 2: stage 1's report (after its remaining nights) and your decision.
 - On the roadmap, after the draft review gives a reference set: the meaning-level claim check.
 - Training stays on hold; publishing stays disabled.

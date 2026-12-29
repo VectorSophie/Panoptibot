@@ -199,6 +199,18 @@ paragraphs with a listed habit from 93% to 38% (14% for the understated version)
 about 2.5 per 100 words. These are proxies. The admins choose from a blind comparison of eight versions per week
 in the review bundle. Production keeps the old writer until then; the baseline is unchanged.
 
+Review of the comparison (admins, 2026-12-29). None of the eight versions is approved; the plain one is the closest
+start. All of them still write artificially, compress transcripts and narrate needlessly. The admins asked for the
+architecture to change rather than the style guide: establish the specific observation that makes a conversation
+worth including before anything is written (an interesting conversation needs no summary), reject candidates without
+one, and build the issue from independent pieces in the format each suits, some with no generated prose at all,
+toward the original ambition of a weekly community Wrapped. The [publication experiment](../../../experiments/observer_wrapped/README.md)
+tries this with four approaches on the same frozen input (minimal, discovery-driven, casual editorial, and ranked by
+pairwise comparison), as cards rendered for review and as Discord messages. It also traced the comparison's defects
+(paragraphs cut off at a quotation, `11` as quotation marks) to prose generated inside JSON strings, and the W52
+message count difference to a draft built before the week ended. Production still keeps the old writer, and the
+originals and every earlier variant are kept.
+
 ## 7. Analytical reports: limits and changes (2026-12-28)
 
 Lore Evolution.

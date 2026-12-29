@@ -595,3 +595,30 @@ and reviews now live in one record: [decisions.md](decisions.md).
   paraphrase now finds its incident first. The second screening opinion also ran (61 kept-out candidates found
   publishable in at least one repeat).
 - Expansion stage 1, first night: 16,622 of 69,446 messages in 2 h 36 min in 12 lanes, after a normal nightly run.
+
+## 2026-12-29, later: discovery before narration, card layouts, reranking integrated
+
+- The admins reviewed the style comparison and approved none of it; plain came closest. They asked for the
+  editorial architecture to change. A [publication experiment](../experiments/observer_wrapped/README.md) finds
+  each conversation's specific observation before anything is written (Qwen4, then a grounding check and the
+  verifier), and builds issues from cards: exchanges as written, captioned charts, comparisons, developments,
+  resurfaced messages, statistics, short stories. Four approaches on the same frozen input (minimal,
+  discovery-driven, casual editorial, ranked by pairwise comparison), with short display labels for members, are
+  in a new formats comparison page in the bundle, each also shown as Discord messages. Two of them stay under 100
+  generated words a week. Discovery's absolute ratings barely discriminate (198 of 210 kept at strength 2), which
+  is why one approach ranks in pairs.
+- The comparison's defects were traced. Prose generated inside JSON strings stops where an unescaped quotation mark
+  closes the string (a synthetic probe: 5 of 20 cut off as JSON, none as plain text), and once the model wrote
+  `11` for quotation marks. The page still showed failed paragraphs. W52's original was built six hours before the
+  week ended and missed 631 messages; `headlines-v2` was a full rebuild, not a matched comparison. Fixes: plain-text
+  LLM calls for prose with quotations filled in by code, a cut-off check in the verifier, failed cards hidden and
+  counted, an input check on both comparison pages, and `observer build` refuses a week that has not ended.
+- A bounded model comparison on ten frozen conversations and two weeks of stories: Qwen4, DeepSeek-V4.1-Flash
+  (through llama-swap, which reserves both GPUs with gpuq), GLM-5.3-Flash and MiMo-V2.6-Flash (both run as gpuq
+  jobs of their own, since their llama-swap entries bypass gpuq). Results and the page are in the experiment.
+- `/recall` reranking is implemented behind `RECALL_RERANK` (off) with a fallback to the present order, and measured
+  through the production path: with stage 1's history the admins' missed incident had slipped to rank 24, so the
+  window is now 30, which finds it first; 4 to 6 seconds a query when the model is idle, instant fallback when it is
+  not loaded, mostly fallback under heavy use of the model.
+- Screening: nothing in any stored issue or variant draws on kept-out material. The 61 second-opinion disagreements
+  are spread over every category (43 split one of two); no change to the screen before the admins' marks.
