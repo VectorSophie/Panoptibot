@@ -11,6 +11,7 @@ import html
 import re
 from pathlib import Path
 
+from panoptibot.observer import compare as CP
 from panoptibot.observer.render import CSS
 
 BODY = re.compile(r"<body([^>]*)>(.*)</body>", re.S)
@@ -70,7 +71,9 @@ def build(root: Path) -> str:
     weeks = sorted(p.name for p in root.iterdir() if (p / "review.html").exists() and (p / "issue.json").exists())
     entries = [(f"w-{w}", f"{w}", root / w / "review.html", "Weekly Observer drafts") for w in weeks]
     variants = root / "variants"                       # read-only, for comparison with the drafts
-    for v in sorted(p for p in variants.iterdir() if p.is_dir()) if variants.is_dir() else []:
+    entries.append(("s-style", "Style comparison", root / "style_compare.html", "Weekly Observer drafts"))
+    shown = CP.compared(root)                          # those are on the comparison page instead
+    for v in sorted(p for p in variants.iterdir() if p.is_dir() and p.name not in shown) if variants.is_dir() else []:
         entries += [(f"v-{v.name}-{w.name}", f"{v.name} {w.name}", w / "review.html", "Variants (read-only)")
                     for w in sorted(v.iterdir()) if (w / "review.html").exists()]
     entries += [(f"r-{n}", label, root / f"{n}.html", "Reports") for n, label in

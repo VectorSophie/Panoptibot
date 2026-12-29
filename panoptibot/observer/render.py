@@ -103,7 +103,7 @@ def discord_messages(issue: dict) -> list[str]:
     parts = [f"# {issue['text']['headline']}"] if issue["text"].get("headline") else []
     for s in issue["text"]["sections"]:
         if s.get("ok") and not s.get("dropped") and s.get("body"):
-            parts.append(f"## {s['heading']}\n{s['body']}")
+            parts.append(f"## {s['heading']}\n{s['body']}" if s.get("heading") else s["body"])
     if issue["text"].get("closing"):
         parts.append(f"-# {issue['text']['closing']}")
     out, cur = [], ""
@@ -271,7 +271,7 @@ def review_html(issue: dict, png: dict[str, bytes], frozen: str = "") -> str:
         if c.get("kind", "").startswith("lore") and s["item"] == issue.get("first_term_key"):
             charts_here += img("terms.png")
         rows.append(f"""<div class="row{' dropped' if s.get('dropped') else ''}"><div>
-<h2>{E(s.get('heading') or '(no heading)')}{badge}</h2><p class="body">{_md(s.get('body') or '')}</p>{charts_here}
+<h2>{E(s.get('heading') or ('' if issue['text'].get('headings') is False else '(no heading)'))}{badge}</h2><p class="body">{_md(s.get('body') or '')}</p>{charts_here}
 {problems}{_review_controls(s['item'], len(rows), issue['week'])}</div>
 <div class="ev">{_evidence(c, issue)}</div></div>""")
     left_out = "".join(

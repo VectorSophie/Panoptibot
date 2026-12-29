@@ -212,11 +212,18 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(ValueError):
                         OI.snapshot(root, "b1")
                     self.assertEqual(OI.history(root, "\uffff")[0]["week"], WEEK)   # baselines are not history
+                    # a style variant's paragraph drawing on several items, filed under the ledger
+                    styled = OI.load_issue(base, WEEK)
+                    styled["text"] = {"headline": "h", "closing": "", "headings": False, "sections": [
+                        {"item": "ledger", "items": ["ledger", f"conv:{cid}"], "heading": "", "body": "a synthetic saga",
+                         "ok": True, "problems": []}]}
+                    await OI.refresh(conn, root / "variants" / "style-x", styled)
 
                     # a member deletes a message the incident rests on: the section is withdrawn everywhere
                     await conn.execute("UPDATE messages SET deleted_at = now(), content = NULL, raw = NULL,"
                                        " content_state = 'deleted' WHERE id = %s", (focal[3],))
-                    self.assertEqual(await OI.refresh_all(conn, root), 2)          # the drafts and the baseline
+                    self.assertEqual(await OI.refresh_all(conn, root), 3)   # the drafts, the baseline, the variant
+                    self.assertTrue(OI.load_issue(root / "variants" / "style-x", WEEK)["text"]["sections"][0]["withdrawn"])
                     self.assertNotIn("a synthetic saga", (base / WEEK / "issue.json").read_text())
                     self.assertIn("Frozen copy", (base / WEEK / "review.html").read_text())
                     self.assertNotIn("<script>", (base / WEEK / "review.html").read_text())

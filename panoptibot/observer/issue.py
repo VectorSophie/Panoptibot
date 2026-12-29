@@ -155,8 +155,8 @@ async def refresh(conn: psycopg.AsyncConnection, root: Path, issue: dict) -> dic
                 c["read"] = None
                 if c["screen"]:
                     c["screen"]["reason"] = ""
-        for s in issue["text"]["sections"]:
-            if s["item"] in withdrawn:
+        for s in issue["text"]["sections"]:     # a paragraph may draw on several items (style variants)
+            if withdrawn & set(s.get("items") or [s["item"]]):
                 s.update(heading="", body="", ok=False, withdrawn=True)
         issue["selected"] = [x for x in issue["selected"] if x["key"] not in withdrawn]
         for n in issue.get("review_notes", []):        # a note may describe the withdrawn material

@@ -407,6 +407,9 @@ async def observer(url: str, args) -> dict:
             names = sorted(n for (n,) in await (await conn.execute("SELECT display_name FROM v_members")).fetchall())
             if args.action == "bundle":    # after the privacy refresh above, so it holds nothing withdrawn
                 from panoptibot.observer import bundle as BD
+                from panoptibot.observer import compare as CP
+                if page := CP.html(root):
+                    OI._write(root / "style_compare.html", page)
                 OI._write(root / "review-bundle.html", BD.build(root))
                 return {"path": str(root / "review-bundle.html"), "bytes": (root / "review-bundle.html").stat().st_size}
             if args.action == "snapshot":

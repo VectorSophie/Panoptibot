@@ -99,3 +99,34 @@ class BundleTest(unittest.TestCase):
         self.assertIn('data-week="2026-W10"', page)
         self.assertIn("#a-audit .m{", page)                  # the cases page's style stays inside its section
         self.assertNotIn('href="../', page)                  # no links that need other files
+
+    def test_blind_style_comparison_and_its_place_in_the_bundle(self) -> None:
+        import json
+        from panoptibot.observer import bundle as BD
+        from panoptibot.observer import compare as CP
+        def issue(head, body):
+            return {"week": "2026-W10", "range": "r", "ledger": {}, "candidates": [
+                {"key": "conv:1", "kind": "incident", "selected": True, "values": {"title": "t"}, "lines": [],
+                 "method": "m"}], "text": {"headline": head, "closing": "", "sections": [
+                {"item": "conv:1", "heading": "", "body": body, "ok": True}]}}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "observer"
+            for store, head, meta in ((root / "baselines" / CP.ORIGINAL, "first", None),
+                                      (root / "variants" / "style-a", "second", {"compare": True, "description": "A"}),
+                                      (root / "variants" / "other", "third", None)):
+                (store / "2026-W10").mkdir(parents=True)
+                (store / "2026-W10" / "issue.json").write_text(json.dumps(issue(head, head + " body")))
+                (store / "2026-W10" / "review.html").write_text(f'<body data-week="2026-W10">{head} page</body>')
+                if meta:
+                    (store / "variant.json").write_text(json.dumps(meta))
+            page = CP.html(root)
+            self.assertIn("first body", page)
+            self.assertIn("second body", page)
+            self.assertNotIn("third", page)                    # not marked for comparison
+            self.assertIn('data-item="2026-W10:style-a"', page)
+            self.assertIn("version B", page)
+            (root / "style_compare.html").write_text(page)
+            whole = BD.build(root)
+        self.assertIn('id="s-style"', whole)
+        self.assertNotIn("v-style-a-", whole)                  # shown on the comparison page instead
+        self.assertIn("v-other-2026-W10", whole)

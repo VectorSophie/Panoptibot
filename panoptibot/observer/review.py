@@ -1,4 +1,5 @@
-"""Review notes for the analytical reports (Lore Evolution, Chronicle, Culture Atlas), saved from their pages.
+"""Review notes for the analytical reports (Lore Evolution, Chronicle, Culture Atlas) and the style comparison,
+saved from their pages.
 
 Notes are an admin's labels: kept beside the reports in OBSERVER_DIR/review_notes/<page>.json (private files),
 never generated, and never inferred from silence. Each report run prunes notes whose item no longer exists in the
@@ -12,7 +13,7 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
-PAGES = {"lore": ("lore",), "chronicle": ("chronicle",), "atlas": ("atlas",)}   # page -> kinds of marks it has
+PAGES = {"lore": ("lore",), "chronicle": ("chronicle",), "atlas": ("atlas",), "style": ("style",)}   # page -> kinds of marks it has
 
 
 def _path(root: Path, page: str) -> Path:
