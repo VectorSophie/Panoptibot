@@ -139,6 +139,21 @@ class RerankClientTest(unittest.IsolatedAsyncioTestCase):
         out, how = await R.rerank("http://127.0.0.1:9", "t", "q", self.groups, 0.3)   # nothing listening
         self.assertTrue(how.startswith("fallback") and out == self.groups)
 
+    async def test_reads_a_window_that_includes_what_fusion_finds(self) -> None:
+        groups = [{"conversation": c, "hits": [c], "rrf": 0.01} for c in range(1, 41)]
+        groups[35]["rrf"] = 0.5                     # many hits: deep in the production order, first by fusion
+        self.assertEqual([g["conversation"] for g in R.window(groups)][:3], [1, 36, 2])
+        self.assertEqual(len(R.window(groups)), R.RERANK_CANDIDATES)
+        self.reply = (200, {"marks": [0] * R.RERANK_CANDIDATES})
+        self.reply[1]["marks"][1] = 3                # the reranker likes conversation 36
+        out, how = await R.rerank(self.url, "t", "q", groups, 5)
+        self.assertEqual(how, "reranked")
+        self.assertEqual([g["conversation"] for g in out][:3], [36, 1, 2])   # ties keep the production order
+        self.assertEqual(sorted(g["conversation"] for g in out), list(range(1, 41)))
+        self.reply = (503, {"error": "model busy"})
+        out, _ = await R.rerank(self.url, "t", "q", groups, 5)
+        self.assertEqual(out, groups)                # a fallback is today's order exactly
+
     async def test_names_the_reason_for_a_fallback(self) -> None:
         cases = [((503, {"error": "model not loaded"}), 0, "fallback (model not loaded)"),
                  ((503, {"error": "model busy"}), 0, "fallback (model busy)"),

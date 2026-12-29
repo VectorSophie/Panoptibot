@@ -124,9 +124,11 @@ async def group(conn: psycopg.AsyncConnection, hits: list[tuple[int, float]], gr
         key = (conv, sub if granularity == "subtopic" else None)
         g = groups.setdefault(key, {"conversation": conv, "subtopic": key[1], "hits": []})
         g["hits"].append(mid)
+    rank = {m: k for k, (m, _) in enumerate(hits, 1)}
     for g in groups.values():
         g["hits"].sort(key=lambda m: -score[m])
         g["score"] = score[g["hits"][0]]
+        g["rrf"] = sum(1 / (RRF_K + rank[m]) for m in g["hits"])
     return sorted(groups.values(), key=lambda g: (-g["score"], -len(g["hits"])))
 
 
@@ -269,15 +271,32 @@ async def narrow(conn: psycopg.AsyncConnection, groups: list[dict], h: Hints) ->
 
 
 RERANK_CANDIDATES = 30
+RRF_K = 60
+
+
+def window(groups: list[dict]) -> list[dict]:
+    """The candidates the reranker reads: the production order (best single hit) and reciprocal rank fusion over
+    each conversation's hits, taken in turn without repeats. The best single hit keeps exact quotations on top; the
+    fusion holds up as the archive grows (experiments/recall_eval/depth.py: candidate recall at 30 for who and when
+    questions 0.60 to 0.73, the admins' missed incident at rank 5 instead of 24)."""
+    fused = sorted(groups, key=lambda g: -g.get("rrf", 0.0))
+    out, seen = [], set()
+    for pair in zip(groups, fused):
+        for g in pair:
+            if id(g) not in seen:
+                seen.add(id(g))
+                out.append(g)
+    return out[:RERANK_CANDIDATES]
 
 
 async def rerank(url: str, token: str, query: str, groups: list[dict], timeout: float) -> tuple[list[dict], str]:
     """Experimental contextual reranking (analysis/rerank.py on the GPU host) of the top candidates, stable among
-    equal marks. Returns (groups, outcome): on any failure the groups come back in their own order, so /recall never
-    depends on it. The outcome is "reranked" or "fallback (reason)", the reason one of: model not loaded, model busy
+    equal marks (ties keep the production order). It reads `window(groups)`; the rest follow in their own order.
+    Returns (groups, outcome): on any failure the groups come back in their own order, so /recall never depends on
+    it. The outcome is "reranked" or "fallback (reason)", the reason one of: model not loaded, model busy
     (other work is using it), service busy (two queries already), budget exceeded, timed out, unreachable, bad reply,
     HTTP <status>."""
-    head = groups[:RERANK_CANDIDATES]
+    head = window(groups)
     body = {"query": query, "candidates": [{"conversation": g["conversation"], "hits": g["hits"][:2]} for g in head]}
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as s:
@@ -300,8 +319,11 @@ async def rerank(url: str, token: str, query: str, groups: list[dict], timeout: 
         return groups, "fallback (bad reply)"
     if not isinstance(marks, list) or len(marks) != len(head):
         return groups, "fallback (bad reply)"
-    order = sorted(range(len(head)), key=lambda k: (-int(marks[k]), k))
-    return [head[k] for k in order] + groups[len(head):], "reranked"
+    position = {id(g): k for k, g in enumerate(groups)}
+    mark = {id(g): int(m) for g, m in zip(head, marks)}
+    ranked = sorted(head, key=lambda g: (-mark[id(g)], position[id(g)]))
+    chosen = {id(g) for g in head}
+    return ranked + [g for g in groups if id(g) not in chosen], "reranked"
 
 
 async def recall(conn: psycopg.AsyncConnection, vector: list[float], qurl: str, qkey: str, granularity: str,
