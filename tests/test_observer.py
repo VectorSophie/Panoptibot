@@ -55,6 +55,8 @@ class VerifyTest(unittest.TestCase):
         self.assertTrue(any("banned" in p for p in W.verify(OK.replace(",", " \u2014", 1), ITEM, NAMES)))
         self.assertTrue(any("banned" in p for p in W.verify(OK + " Let's dive in.", ITEM, NAMES)))
         self.assertTrue(any("exclamation" in p for p in W.verify(OK + " Wow! Amazing!", ITEM, NAMES)))
+        quoted = {**ITEM, "lines": ["ann: the soup is load-bearing!! \u2014 trust me"]}
+        self.assertEqual(W.verify(OK + ' She said "the soup is load-bearing!! \u2014 trust me".', quoted, NAMES), [])
 
 
 def cand(key, kind="incident", score=0.0, publishable=True, ent=2, people=(1,), **values):

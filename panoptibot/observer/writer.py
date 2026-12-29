@@ -139,10 +139,10 @@ def verify(body: str, item: dict, member_names: list[str]) -> list[str]:
     for name in member_names:
         if len(name) >= 3 and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", unquoted, re.I) and _norm(name) not in people:
             problems.append(f"{name} is named but is not one of the item's people")
-    for rx in BANNED:
-        if rx.search(body):
+    for rx in BANNED:                # the writer's style, not the members' lines it quotes
+        if rx.search(unquoted):
             problems.append(f"banned style ({rx.pattern})")
-    if body.count("!") > 1:
+    if unquoted.count("!") > 1:
         problems.append("more than one exclamation mark")
     if len(EMOJI.findall(unquoted)) > 1:
         problems.append("emoji")
