@@ -62,7 +62,7 @@ async def main() -> None:
             verdicts[f"model{'_think' if think else ''}"] = [g.get("supported") if isinstance(g, dict) else None
                                                              for g in got]
             out[f"problem_named_{'think' if think else 'nothink'}"] = dict(Counter(
-                (r["kind"], g.get("problem")) for r, g in zip(rows, got)
+                f"{r['kind']} -> {g.get('problem')}" for r, g in zip(rows, got)
                 if isinstance(g, dict) and r["label"] == "unsupported" and not g.get("supported")).most_common())
         usage = llm.usage.as_dict()
     for name, vs in verdicts.items():
