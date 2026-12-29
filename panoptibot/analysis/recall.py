@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
+import urllib.error
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
@@ -20,6 +22,8 @@ import psycopg
 from panoptibot.analysis import vectors as V
 
 SEARCH_LIMIT = 100
+SEARCH_TRIES = 3              # Qdrant once refused one query during the reranking benchmark; a retry got through
+SEARCH_TIMEOUT = 10           # seconds per try
 RESULTS = 4
 QUOTES = 3
 QUOTE_MAX = 220
@@ -44,7 +48,9 @@ async def embed_query(url: str, token: str, query: str) -> list[float]:
 
 
 def search(qurl: str, qkey: str, vector: list[float], containers: list[int] | None, since: datetime | None,
-           until: datetime | None) -> list[tuple[int, float]]:
+           until: datetime | None, stats: dict | None = None) -> list[tuple[int, float]]:
+    """Message hits, best first. Retries a refused connection, a timeout or a 5xx up to SEARCH_TRIES times; a 4xx
+    is a malformed request and fails at once. `stats`, when given, gets the number of tries."""
     must: list[dict] = []
     if containers is not None:
         must.append({"key": "container", "match": {"any": containers}})
@@ -53,10 +59,20 @@ def search(qurl: str, qkey: str, vector: list[float], containers: list[int] | No
     body = {"vector": vector, "limit": SEARCH_LIMIT, "with_payload": False}
     if must:
         body["filter"] = {"must": must}
-    try:
-        return [(int(p["id"]), float(p["score"])) for p in V.qdrant(qurl, qkey, "POST", "/points/search", body)["result"]]
-    except OSError as exc:
-        raise Unavailable("Qdrant is unreachable") from exc
+    for attempt in range(1, SEARCH_TRIES + 1):
+        if stats is not None:
+            stats["search_tries"] = attempt
+        try:
+            result = V.qdrant(qurl, qkey, "POST", "/points/search", body, timeout=SEARCH_TIMEOUT)["result"]
+            return [(int(p["id"]), float(p["score"])) for p in result]
+        except urllib.error.HTTPError as exc:
+            if exc.code < 500 or attempt == SEARCH_TRIES:
+                raise Unavailable(f"Qdrant answered {exc.code}") from exc
+        except OSError as exc:            # refused, reset, timed out
+            if attempt == SEARCH_TRIES:
+                raise Unavailable("Qdrant is unreachable") from exc
+        time.sleep(0.5 * 2 ** (attempt - 1))
+    raise AssertionError("unreachable")
 
 
 async def containers_of(conn: psycopg.AsyncConnection, channel: int) -> list[int]:
@@ -257,8 +273,10 @@ RERANK_CANDIDATES = 30
 
 async def rerank(url: str, token: str, query: str, groups: list[dict], timeout: float) -> tuple[list[dict], str]:
     """Experimental contextual reranking (analysis/rerank.py on the GPU host) of the top candidates, stable among
-    equal marks. Returns (groups, outcome): on any failure (model not loaded, busy, timeout, unreachable) the groups
-    come back in their own order, so /recall never depends on it."""
+    equal marks. Returns (groups, outcome): on any failure the groups come back in their own order, so /recall never
+    depends on it. The outcome is "reranked" or "fallback (reason)", the reason one of: model not loaded, model busy
+    (other work is using it), service busy (two queries already), budget exceeded, timed out, unreachable, bad reply,
+    HTTP <status>."""
     head = groups[:RERANK_CANDIDATES]
     body = {"query": query, "candidates": [{"conversation": g["conversation"], "hits": g["hits"][:2]} for g in head]}
     try:
@@ -266,11 +284,21 @@ async def rerank(url: str, token: str, query: str, groups: list[dict], timeout: 
             async with s.post(f"{url.rstrip('/')}/rerank", json=body,
                               headers={"Authorization": f"Bearer {token}"}) as r:
                 if r.status != 200:
-                    return groups, f"fallback ({r.status})"
+                    try:
+                        error = str((await r.json()).get("error", ""))
+                    except (aiohttp.ClientError, ValueError, AttributeError):
+                        error = ""
+                    reason = {"model not loaded": "model not loaded", "model busy": "model busy",
+                              "busy": "service busy", "budget exceeded": "budget exceeded"}.get(error)
+                    return groups, f"fallback ({reason or f'HTTP {r.status}'})"
                 marks = (await r.json())["marks"]
-    except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, ValueError):
-        return groups, "fallback (unreachable or timed out)"
-    if len(marks) != len(head):
+    except asyncio.TimeoutError:
+        return groups, "fallback (timed out)"
+    except aiohttp.ClientError:
+        return groups, "fallback (unreachable)"
+    except (KeyError, ValueError, TypeError):
+        return groups, "fallback (bad reply)"
+    if not isinstance(marks, list) or len(marks) != len(head):
         return groups, "fallback (bad reply)"
     order = sorted(range(len(head)), key=lambda k: (-int(marks[k]), k))
     return [head[k] for k in order] + groups[len(head):], "reranked"
@@ -278,17 +306,23 @@ async def rerank(url: str, token: str, query: str, groups: list[dict], timeout: 
 
 async def recall(conn: psycopg.AsyncConnection, vector: list[float], qurl: str, qkey: str, granularity: str,
                  channel: int | None, since: datetime | None, until: datetime | None,
-                 hint: Hints | None = None, reranker=None) -> list[Card]:
-    """`reranker`, when given, is an async function of the groups returning (groups, outcome) (see `rerank`)."""
+                 hint: Hints | None = None, reranker=None, stats: dict | None = None) -> list[Card]:
+    """`reranker`, when given, is an async function of the groups returning (groups, outcome) (see `rerank`).
+    `stats`, when given, collects counts and timings for the metrics log (never the query)."""
     containers = await containers_of(conn, channel) if channel else None
-    hits = await asyncio.to_thread(search, qurl, qkey, vector, containers, since, until)
+    hits = await asyncio.to_thread(search, qurl, qkey, vector, containers, since, until, stats)
     groups = await group(conn, hits, granularity)
+    if stats is not None:
+        stats["candidates"] = len(groups)
     if hint:
         narrowed = await narrow(conn, groups, hint)
         hint.applied = bool(narrowed)
         groups = narrowed or groups
     if reranker and groups:
-        groups, _ = await reranker(groups)
+        t0 = time.monotonic()
+        groups, outcome = await reranker(groups)
+        if stats is not None:
+            stats.update(rerank=outcome, rerank_seconds=round(time.monotonic() - t0, 2))
     cards = []
     for g in groups:
         c = await card(conn, g)

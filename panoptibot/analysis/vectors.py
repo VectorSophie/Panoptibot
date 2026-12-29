@@ -32,11 +32,11 @@ def delete_points(url: str, api_key: str, ids: list[int]) -> None:
             raise
 
 
-def qdrant(url: str, api_key: str, method: str, path: str, body: dict | None = None) -> dict:
+def qdrant(url: str, api_key: str, method: str, path: str, body: dict | None = None, timeout: float = 120) -> dict:
     request = urllib.request.Request(
         f"{url}/collections/{COLLECTION}{path}", data=None if body is None else json.dumps(body).encode(),
         headers={"api-key": api_key, "Content-Type": "application/json"}, method=method)
-    with urllib.request.urlopen(request, timeout=120) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read() or b"{}")
 
 

@@ -3,6 +3,7 @@ from v_messages, jump links, and links to conversations related by explicit repl
 by similarity only. Ephemeral, admin channel only."""
 from __future__ import annotations
 
+import time
 import traceback
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -66,6 +67,12 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         settings = services.settings
+        t0 = time.monotonic()
+        stats: dict = {"rerank": "off" if not settings.recall_rerank else "not reached"}
+
+        def metric(result: str, cards: int = 0) -> None:     # counts and timings only: never the query
+            services.logger.metric("recall", {"timestamp": datetime.now(UTC).isoformat(), "result": result,
+                                              "cards": cards, "seconds": round(time.monotonic() - t0, 2), **stats})
         try:
             if not settings.embed_url:
                 raise R.Unavailable("no embedding endpoint is configured (EMBED_URL)")
@@ -83,12 +90,15 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
                         return out, how
                 cards = await R.recall(conn, vector, settings.qdrant_url, settings.qdrant_api_key,
                                        granularity.value if granularity else "conversation",
-                                       channel.id if channel else None, start, end, hint or None, reranker)
+                                       channel.id if channel else None, start, end, hint or None, reranker,
+                                       stats)
                 analysed, total = await R.coverage(conn)
         except R.Unavailable as exc:
+            metric("unavailable")
             await interaction.followup.send(f"Recall is not available: {exc}.", ephemeral=True)
             return
         except Exception as exc:
+            metric("failed")
             services.logger.error("recall_failed", {"timestamp": datetime.now(UTC).isoformat(),
                                                     "error": str(exc), "traceback": traceback.format_exc()})
             await interaction.followup.send("Recall is not available: the analysis store failed.", ephemeral=True)
@@ -100,6 +110,7 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
             note += f" Experimental reranking: {outcome[0]}."
         if not cards:
             await interaction.followup.send(f"Nothing found. {note}", ephemeral=True)
-            return
-        await interaction.followup.send(note, embeds=[render(c, interaction.guild_id or 0) for c in cards],
-                                        ephemeral=True)
+        else:
+            await interaction.followup.send(note, embeds=[render(c, interaction.guild_id or 0) for c in cards],
+                                            ephemeral=True)
+        metric("ok", len(cards))        # after the reply is sent: the latency the admin saw

@@ -17,9 +17,16 @@ class JsonlLogger:
 
     def error(self, event_name: str, payload: dict[str, object]) -> None:
         self._recent.append(monotonic())
+        self._write("errors", event_name, payload)
+
+    def metric(self, event_name: str, payload: dict[str, object]) -> None:
+        """One record under logs/metrics/, for aggregates (counts and timings only, never message or query text)."""
+        self._write("metrics", event_name, payload)
+
+    def _write(self, kind: str, event_name: str, payload: dict[str, object]) -> None:
         record = {"service": self.service_name, "event": event_name, **payload}
         line = json.dumps(record, default=str)
-        target = self.base_dir / "errors" / f"{datetime.now(UTC):%Y-%m-%d}.jsonl"
+        target = self.base_dir / kind / f"{datetime.now(UTC):%Y-%m-%d}.jsonl"
         try:  # called from except blocks and background loops: a full disk must not kill them
             target.parent.mkdir(parents=True, exist_ok=True)
             with target.open("ab") as handle:

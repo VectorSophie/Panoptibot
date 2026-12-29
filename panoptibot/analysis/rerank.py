@@ -2,8 +2,9 @@
 
 The local model reads each of the top candidates, shown as its title and the passages around its best hits, and
 says how well it matches what the admin is looking for (experiments/recall_eval/rerank.py measured it). This side
-only answers when the model is already loaded in llama-swap: it never makes a model load for a query, and it gives
-up after a time budget. The bot keeps its own order whenever this fails, so /recall works without it.
+only answers when the model is already loaded in llama-swap: it never makes a model load for a query. It declines
+at once when other work is already using the model (vLLM's own request counts, read from the backend port, which
+cannot trigger a load either), and it gives up after a time budget. The bot keeps its own order whenever this fails, so /recall works without it.
 
 Passages are read here from v_messages through the analysis role; only conversation and message ids cross the
 network. Nothing is logged but counts and timings.
@@ -12,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import threading
 import time
 import urllib.request
 
@@ -38,8 +41,9 @@ How well does this conversation match what they are looking for? 0 = not at all,
 2 = probably it, 3 = clearly it."""
 
 
-class NotReady(RuntimeError):
-    pass
+BUSY_OTHERS = 4               # requests from other work (the nightly run, other users) at which a query declines
+_active = 0                   # rerank requests in flight here; each runs up to CONCURRENCY model requests
+_active_lock = threading.Lock()
 
 
 def model_ready(swap_url: str, model: str) -> bool:
@@ -50,6 +54,26 @@ def model_ready(swap_url: str, model: str) -> bool:
     except (OSError, ValueError):
         return False
     return any(m.get("model") == model and m.get("state") == "ready" for m in running)
+
+
+def model_load(metrics_url: str) -> tuple[float, float] | None:
+    """(running, waiting) requests from vLLM's /metrics on the backend port, or None when it cannot be read (not
+    loaded, or no metrics there). Reading it never loads a model: llama-swap is not in the way."""
+    try:
+        with urllib.request.urlopen(metrics_url, timeout=2) as r:
+            text = r.read().decode()
+    except (OSError, ValueError):
+        return None
+    total = lambda name: sum(float(x) for x in re.findall(rf"^vllm:{name}(?:{{[^}}]*}})? ([0-9.e+]+)$", text, re.M))
+    return total("num_requests_running"), total("num_requests_waiting")
+
+
+def others_busy(load: tuple[float, float] | None, own_requests: int) -> bool:
+    """True when work other than these rerank requests is queued or running on the model."""
+    if load is None:
+        return False          # unknown: go ahead, the budget still bounds the wait
+    running, waiting = load
+    return waiting > 0 or running - own_requests * CONCURRENCY >= BUSY_OTHERS
 
 
 async def passages(conn: psycopg.AsyncConnection, cid: int, best: list[int]) -> tuple[str, str, str]:
@@ -86,13 +110,19 @@ async def marks(db_url: str, endpoint: str, model: str, query: str, candidates: 
 
 
 def handle(body: dict, env: dict, slots) -> tuple[int, dict]:
-    """The /rerank request: (status, reply). 503 when the model is not loaded or the service is busy, 504 when the
-    budget runs out; the bot falls back to its own order on anything but 200."""
+    """The /rerank request: (status, reply). 503 when the model is not loaded, when other work is using it, or when
+    this service already has its two requests; 504 when the budget runs out. The bot falls back to its own order on
+    anything but 200."""
+    global _active
     t0 = time.monotonic()
     if not model_ready(env["swap_url"], env["model"]):
         return 503, {"error": "model not loaded"}
+    if env.get("metrics_url") and others_busy(model_load(env["metrics_url"]), _active):
+        return 503, {"error": "model busy"}
     if not slots.acquire(blocking=False):
         return 503, {"error": "busy"}
+    with _active_lock:
+        _active += 1
     try:
         query = str(body["query"])[:2000]
         cands = [c for c in body["candidates"] if isinstance(c, dict)][:CANDIDATES]
@@ -104,4 +134,6 @@ def handle(body: dict, env: dict, slots) -> tuple[int, dict]:
     except asyncio.TimeoutError:
         return 504, {"error": "budget exceeded"}
     finally:
+        with _active_lock:
+            _active -= 1
         slots.release()

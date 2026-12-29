@@ -646,7 +646,8 @@ def main() -> None:
             endpoint = env("LLM_ENDPOINT")
             rerank_env = {"endpoint": endpoint, "model": env("RERANK_MODEL", env("LLM_MODEL", "Qwen4-35B-A3B")),
                           "swap_url": env("RERANK_SWAP_URL", endpoint.rsplit("/v1", 1)[0]),
-                          "db_url": env("ANALYSIS_DATABASE_URL"), "budget": float(env("RERANK_BUDGET", "20"))}
+                          "db_url": env("ANALYSIS_DATABASE_URL"), "budget": float(env("RERANK_BUDGET", "20")),
+                          "metrics_url": env("RERANK_METRICS_URL", "")}
         serve(env("EMBED_BIND", "127.0.0.1"), int(env("EMBED_PORT", "8460")), env("EMBED_TOKEN"),
               rerank_env=rerank_env)
         return

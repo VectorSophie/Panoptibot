@@ -139,6 +139,58 @@ class RerankClientTest(unittest.IsolatedAsyncioTestCase):
         out, how = await R.rerank("http://127.0.0.1:9", "t", "q", self.groups, 0.3)   # nothing listening
         self.assertTrue(how.startswith("fallback") and out == self.groups)
 
+    async def test_names_the_reason_for_a_fallback(self) -> None:
+        cases = [((503, {"error": "model not loaded"}), 0, "fallback (model not loaded)"),
+                 ((503, {"error": "model busy"}), 0, "fallback (model busy)"),
+                 ((503, {"error": "busy"}), 0, "fallback (service busy)"),
+                 ((504, {"error": "budget exceeded"}), 0, "fallback (budget exceeded)"),
+                 ((500, {}), 0, "fallback (HTTP 500)"),
+                 ((200, {"marks": [1]}), 0, "fallback (bad reply)"),
+                 ((200, {"nope": 1}), 0, "fallback (bad reply)"),
+                 ((200, {"marks": [0, 3, 1, 2]}), 1.0, "fallback (timed out)")]
+        for reply, delay, want in cases:
+            self.reply, self.delay = reply, delay
+            out, how = await R.rerank(self.url, "t", "q", self.groups, 0.3)
+            self.assertEqual((how, out), (want, self.groups))
+        self.assertEqual((await R.rerank("http://127.0.0.1:9", "t", "q", self.groups, 0.3))[1],
+                         "fallback (unreachable)")
+
+
+class SearchRetryTest(unittest.TestCase):
+    """Qdrant search retries what may pass (refused, timed out, 5xx) and not a malformed request (4xx)."""
+    def run_with(self, effects):
+        import urllib.error
+        calls = []
+
+        def fake(*args, **kwargs):
+            calls.append(kwargs.get("timeout"))
+            e = effects[len(calls) - 1]
+            if isinstance(e, Exception):
+                raise e
+            return e
+        stats = {}
+        with mock.patch.object(R.V, "qdrant", side_effect=fake), mock.patch.object(R.time, "sleep"):
+            try:
+                return R.search("u", "k", [0.1], None, None, None, stats), stats, calls
+            except R.Unavailable as exc:
+                return exc, stats, calls
+
+    def test_retries_transient_failures(self) -> None:
+        import urllib.error
+        ok = {"result": [{"id": 5, "score": 0.9}]}
+        out, stats, calls = self.run_with([urllib.error.URLError("refused"), TimeoutError(), ok])
+        self.assertEqual((out, stats["search_tries"], calls), ([(5, 0.9)], 3, [R.SEARCH_TIMEOUT] * 3))
+        out, stats, _ = self.run_with([urllib.error.HTTPError("u", 503, "x", {}, None), ok])
+        self.assertEqual((out, stats["search_tries"]), ([(5, 0.9)], 2))
+
+    def test_gives_up_after_the_tries_or_on_a_client_error(self) -> None:
+        import urllib.error
+        out, stats, _ = self.run_with([urllib.error.URLError("refused")] * 3)
+        self.assertIsInstance(out, R.Unavailable)
+        self.assertEqual(stats["search_tries"], 3)
+        out, stats, _ = self.run_with([urllib.error.HTTPError("u", 400, "bad", {}, None)])
+        self.assertEqual((str(out), stats["search_tries"]), ("Qdrant answered 400", 1))
+
 
 class RerankServiceTest(unittest.TestCase):
     def test_never_loads_a_model_and_sheds_load(self) -> None:
@@ -151,3 +203,38 @@ class RerankServiceTest(unittest.TestCase):
             busy.acquire()
             self.assertEqual(RK.handle({"query": "q", "candidates": []}, env, busy), (503, {"error": "busy"}))
             self.assertEqual(RK.handle({"candidates": []}, env, threading.BoundedSemaphore(1))[0], 400)
+
+    def test_declines_at_once_when_other_work_uses_the_model(self) -> None:
+        import threading
+        from panoptibot.analysis import rerank as RK
+        metrics = ('# HELP x\nvllm:num_requests_running{model_name="m"} 9.0\n'
+                   'vllm:num_requests_waiting{model_name="m"} 0.0\n')
+        with mock.patch.object(RK.urllib.request, "urlopen") as op:
+            op.return_value.__enter__.return_value.read.return_value = metrics.encode()
+            self.assertEqual(RK.model_load("http://x/metrics"), (9.0, 0.0))
+        self.assertTrue(RK.others_busy((9.0, 0.0), 0))         # the nightly run's lanes
+        self.assertFalse(RK.others_busy((1.0, 0.0), 0))        # someone chatting
+        self.assertFalse(RK.others_busy((5.0, 0.0), 1))        # this service's own four plus one
+        self.assertTrue(RK.others_busy((1.0, 2.0), 0))         # anything queued
+        self.assertFalse(RK.others_busy(None, 0))              # unknown: the budget still applies
+        self.assertIsNone(RK.model_load("http://127.0.0.1:9/metrics"))
+        env = {"swap_url": "", "model": "m", "endpoint": "", "db_url": "", "budget": 1, "metrics_url": "http://m"}
+        slots = threading.BoundedSemaphore(2)
+        with mock.patch.object(RK, "model_ready", return_value=True), \
+                mock.patch.object(RK, "model_load", return_value=(12.0, 3.0)):
+            self.assertEqual(RK.handle({"query": "q", "candidates": []}, env, slots), (503, {"error": "model busy"}))
+        self.assertTrue(slots.acquire(blocking=False) and slots.acquire(blocking=False))   # no slot was taken
+
+
+class MetricLogTest(unittest.TestCase):
+    def test_metrics_go_to_their_own_file(self) -> None:
+        import json
+        import tempfile
+        from pathlib import Path
+        from panoptibot.bot.logger import JsonlLogger
+        with tempfile.TemporaryDirectory() as d:
+            log = JsonlLogger("t", Path(d))
+            log.metric("recall", {"result": "ok", "seconds": 1.2})
+            (f,) = (Path(d) / "metrics").glob("*.jsonl")
+            self.assertEqual(json.loads(f.read_text())["seconds"], 1.2)
+            self.assertEqual(log.errors_last_hour(), 0)         # a metric is not an error
