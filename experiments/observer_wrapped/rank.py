@@ -11,6 +11,10 @@ material. This compares selection rules on the same frozen weeks (the discovery 
              items and four random others; kept when its estimated chance of beating the average control is at
              least TAU (0.7, 0.8 and 0.9 reported). The controls are the same every week, so the threshold is the
              same every week and the number kept is free to vary
+  bt-cal     one bar for every week on a common scale: log-strengths are measured from the synthetic controls
+             (identical every week), and the bar is the value that best separates the listwise picks from the
+             conversations the discovery step called not worth including (balanced accuracy), fitted with the week
+             itself left out. Both sides of that fit are model judgements; admins' marks replace them when they exist
   bt+        bt at 0.8, then redundancy (two kept items whose lines embed within COSINE of each other: the lower
              one goes) and novelty (an item that repeats an earlier week's kept fact, or embeds within COSINE of an
              earlier week's kept item, goes)
@@ -39,6 +43,7 @@ import os
 import random
 import statistics
 import sys
+from collections import Counter
 from pathlib import Path
 
 import psycopg
@@ -248,6 +253,34 @@ async def week(llm, root: Path, label: str, lab: dict[str, str], earlier: list[d
     return result | {"_vecs": final_vecs}
 
 
+def scaled(w: dict) -> list[float]:
+    """Log-strengths relative to the mean of the week's synthetic controls."""
+    logs = [math.log(p) for p in w["bt"]["strength"]]
+    ctrl = [l for l, x in zip(logs, w["items"]) if x["type"] == "control_synthetic"]
+    return [l - statistics.fmean(ctrl) for l in logs]
+
+
+def listwise_keep(w: dict) -> set[str]:
+    runs = [set(r) for r in w["listwise_runs"] if r is not None]
+    return {x["key"] for x in w["items"] if sum(x["key"] in r for r in runs) >= 2}
+
+
+def bar(weeks: list[dict]) -> float | None:
+    pos, neg = [], []
+    for w in weeks:
+        keep = listwise_keep(w)
+        for x, v in zip(w["items"], scaled(w)):
+            if x["key"] in keep and not x["type"].startswith("control"):
+                pos.append(v)
+            elif x["type"] in ("conversation", "control_real") and x["worth"] is False:
+                neg.append(v)
+    if not pos or not neg:
+        return None
+    best = max(sorted(set(pos + neg)), key=lambda t: (sum(v >= t for v in pos) / len(pos)
+                                                     + sum(v < t for v in neg) / len(neg)))
+    return best
+
+
 def summarise(weeks: list[dict]) -> dict:
     out = {}
     for w in weeks:
@@ -261,12 +294,17 @@ def summarise(weeks: list[dict]) -> dict:
             rules[f"bt@{tau}"] = {k for k, p in zip(keys, w["bt"]["vs_control"]) if p >= tau}
         rules["winrate>=0.5 (D's rule)"] = {k for k, r in zip(keys, w["bt"]["win_rate"]) if r >= 0.5}
         rules["bt+"] = set(w["bt_plus"])
+        b = bar([x for x in weeks if x["week"] != w["week"]]) if len(weeks) > 1 else None
+        rules["bt-cal"] = {k for k, v in zip(keys, scaled(w)) if b is not None and v >= b}
         jac = [len(a & b) / max(1, len(a | b)) for a, b in itertools.combinations(runs, 2)]
         row = {"pool": {t: sum(1 for x in items if x["type"] == t) for t in
                         ("conversation", "fact", "control_real", "control_synthetic")},
                "listwise_failed_runs": sum(r is None for r in w["listwise_runs"]),
                "listwise_stability_jaccard": round(statistics.fmean(jac), 2) if jac else None,
-               "only_ordinary": {"pool": w["only_ordinary"]["pool"], "picked": len(w["only_ordinary"]["picked"])},
+               "only_ordinary": {"pool": w["only_ordinary"]["pool"], "picked": len(w["only_ordinary"]["picked"]),
+                                 "picked_types": dict(Counter(typ[k] if typ[k] != "conversation" else "not_worth"
+                                                              for k in w["only_ordinary"]["picked"]))},
+               "bar_left_out": round(b, 2) if b is not None else None,
                "pairwise_calls": w["bt"]["calls"], "pairwise_answered": w["bt"]["answered"],
                "order_agreement": round(w["bt"]["order_agreement"]["consistent"]
                                         / max(1, w["bt"]["order_agreement"]["pairs"]), 2),
@@ -306,5 +344,11 @@ async def main() -> None:
         print("llm", llm.usage.as_dict())
 
 
+def summary_only() -> None:
+    d = Path(os.environ["OBSERVER_DIR"]).expanduser() / "rank_compare"
+    weeks = [json.loads(p.read_text()) for p in sorted(d.glob("2026-W*.json"))]
+    print(json.dumps({"summary": summarise(weeks), "bar_all_weeks": bar(weeks)}))
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    summary_only() if "--summary" in sys.argv else asyncio.run(main())
