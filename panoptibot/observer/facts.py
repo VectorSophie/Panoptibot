@@ -359,8 +359,10 @@ def year_ago(h: History, wk: Week, counts: L.Counts, focal_of) -> list[Fact]:
     top = max(ms, key=lambda m: (len({u for u, _ in h.reactions.get(m.id, [])}), -m.id))
     return [Fact("year_ago", "year_ago", {"week_of": then.start.strftime("%Y-%m-%d"), "messages_then": len(ms),
                  "people_then": len({m.author for m in ms}), "rising_terms_then": [t.term for t in terms]}, 0.5,
-                 "The same ISO week one year earlier: volume, people and that week's rising server terms.",
-                 people=[top.author], messages=[top.id] + [t.first_message for t in terms])]
+                 "The same ISO week one year earlier: volume, people and that week's rising server terms. Evidence is "
+                 "only messages from that week (a rising term's first use can be older).",
+                 people=[top.author], messages=[top.id] + [t.first_message for t in terms if t.first_message in
+                                                           {m.id for m in ms}])]
 
 
 @dataclass

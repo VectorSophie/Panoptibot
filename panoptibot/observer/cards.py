@@ -104,3 +104,82 @@ def discord_preview_html(headline: str, cards: list[dict]) -> str:
 CSS = """.card{border-top:1px solid var(--rule);padding:10px 0}.card h4{margin:2px 0}
 .ex{margin:6px 0 2px;padding:6px 10px;border-left:3px solid var(--rule);background:#fff}
 .exl{margin:2px 0}.exl strong{font-family:-apple-system,'Segoe UI',Roboto,sans-serif;font-size:14px}"""
+
+
+# Captions: a fact card's text, filled in from the fact's values. Keyed on the fact's identity (the part of its key
+# before the first colon), not its kind: one kind can hold different facts (kind "people" is a newcomer, a return
+# or a surge), and a caption written for one of them states something false about the others. The W48 draft called
+# a return after [removed] days a first message ever for exactly that reason. A fact with no caption gets no card.
+
+
+def ordinal(n: int) -> str:
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n:,}{suffix}"
+
+
+def _uses(n: float) -> str:
+    return "fewer than one" if n < 0.5 else f"about {round(n)}"
+
+
+def caption(c: dict, lines: list[dict], label=lambda name: name) -> dict | None:
+    """(type, text, lines) for a fact candidate, or None when the fact gets no card. `lines` are the candidate's
+    screened lines in card form ({id, author, label, text}); a caption shows only the ones that belong to its
+    claim. Every number and name in the text comes from the values; no claim goes beyond the fact's method."""
+    v, kind, ident = c["values"], c["kind"], c["key"].split(":")[0]
+    L = label
+    one = lines[:1]
+
+    def out(type_, text, shown=()):
+        return {"type": type_, "text": text, "lines": list(shown)}
+    if ident == "volume":
+        return out("chart", f"{v['messages']:,} messages from {v['people_active']} people. Lately a usual week is "
+                            f"about {v['median_8_weeks']:,}.")
+    if ident == "clock":
+        return out("chart", f"Busiest hour: from {v['busiest_hour']}. Longest quiet stretch: "
+                            f"{v['longest_silence_hours']:g} hours, {v['silence_from']} to {v['silence_to']}.")
+    if ident == "channel_revived":
+        return out("statistic", f"{v['messages']} messages in {v['channel']}, which had none in the "
+                                f"{v['quiet_days_before']} days before.")
+    if ident == "night_owl":
+        return out("statistic", f"Most messages between 02:00 and 05:00: {L(v['person'])}, {v['messages_02_to_05']}.")
+    if ident == "newcomer" and one:
+        return out("statistic", f"First message from {L(v['person'])}.", one)
+    if ident == "return" and one:
+        return out("statistic", f"First message from {L(v['person'])} in {v['days_away']} days.", one)
+    if ident == "surge":
+        return out("statistic", f"{L(v['person'])}: {v['messages']} messages, against a usual "
+                                f"{v['usual_weekly_median']} a week.")
+    if ident == "reacted" and one:
+        return out("resurfaced", f"{v['reactors']} people reacted to this.", one)
+    if ident == "pair":
+        a, b = v["people"][:2]
+        return out("statistic", f"{L(a)} and {L(b)} replied to each other {v['replies_between_them']} times, the "
+                                "most of any two people.")
+    if ident == "first_reply" and one:
+        a, b = v["people"][:2]
+        return out("statistic", f"The first reply between {L(a)} and {L(b)}.", one)
+    if ident == "milestone" and one:
+        if "nth_message_of_theirs" in v:
+            return out("statistic", f"{L(v['person'])}'s {ordinal(v['nth_message_of_theirs'])} message.", one)
+        return out("statistic", f"The server's {ordinal(v['nth_message'])} message.", one)
+    if ident == "term":
+        t = v["term"]
+        if kind == "lore_new":
+            return out("development", f"New this week: \u201c{t}\u201d, {v['uses_this_week']} uses by "
+                                      f"{v['people_this_week']} people.", one)
+        if kind == "lore_revived":
+            return out("development", f"\u201c{t}\u201d is back after {v['weeks_silent_before']} quiet weeks: "
+                                      f"{v['uses_this_week']} uses.", one)
+        return out("statistic", f"\u201c{t}\u201d came up {v['uses_this_week']} times, against "
+                                f"{_uses(v['expected_uses'])} in a usual week.")
+    if ident == "lore_age":
+        return out("comparison", f"\u201c{v['term']}\u201d first turned up {v['weeks_since_first']} weeks ago, on "
+                                 f"{v['first_observed']}. {v['uses_ever']:,} uses by {v['people_ever']} people since; "
+                                 f"the busiest week was {v['peak_week']}, with {v['peak_week_uses']}.")
+    if ident == "lore_people":
+        return out("development", f"{v['people_ever']} people have now used \u201c{v['term']}\u201d. It first turned "
+                                  f"up on {v['first_observed']}.")
+    if ident == "year_ago":
+        return out("resurfaced", f"A year ago this week: {v['messages_then']:,} messages from {v['people_then']} "
+                                 "people.", one)
+    return None        # reaction_emoji: no caption yet; a custom emoji renders as its code in Discord

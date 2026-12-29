@@ -173,3 +173,94 @@ class CutOffTest(unittest.TestCase):
         self.assertIn("looks cut off (no closing punctuation)", W.verify(cut, item, []))
         whole = cut + " \u201csynthetic line here\u201d"
         self.assertNotIn("looks cut off (no closing punctuation)", W.verify(whole, item, []))
+
+
+class CaptionTest(unittest.TestCase):
+    """Synthetic facts, one per identity the facts module can produce."""
+    LINE = [{"id": 1, "author": "Sam Lee", "label": "Sam", "text": "synthetic line"}]
+    FACTS = {
+        ("volume", "volume"): {"messages": 6703, "people_active": 31, "median_8_weeks": 5400},
+        ("clock", "clock"): {"busiest_hour": "23:00", "longest_silence_hours": 7.5, "silence_from": "Tuesday 04:10",
+                             "silence_to": "Tuesday 11:40"},
+        ("channel_revived:9", "channel"): {"channel": "synthetic-channel", "messages": 44, "quiet_days_before": 30},
+        ("night_owl", "award"): {"person": "Sam Lee", "messages_02_to_05": 61},
+        ("newcomer:5", "people"): {"person": "Sam Lee"},
+        ("return:5", "people"): {"person": "Sam Lee", "days_away": 211},
+        ("surge:5", "people"): {"person": "Sam Lee", "messages": 412, "usual_weekly_median": 90, "ratio": 4.6},
+        ("reacted:7", "reactions"): {"person": "Sam Lee", "reactors": 6, "channel": "c"},
+        ("reaction_emoji", "reactions"): {"emoji": "x", "uses": 40, "reactions_total": 300},
+        ("pair:5:6", "pairs"): {"people": ["Sam Lee", "Rowan T"], "replies_between_them": 38,
+                                "explicit_replies_total": 400},
+        ("first_reply:5:6", "pairs"): {"people": ["Sam Lee", "Rowan T"]},
+        ("milestone:400000", "milestone"): {"nth_message": 400000, "person": "Sam Lee", "channel": "c"},
+        ("milestone:5:3000", "milestone"): {"person": "Sam Lee", "nth_message_of_theirs": 3000},
+        ("term:blorp", "lore_new"): {"term": "blorp", "uses_this_week": 12, "people_this_week": 4,
+                                     "expected_uses": 0.0, "weeks_silent_before": 0},
+        ("term:blorp", "lore_revived"): {"term": "blorp", "uses_this_week": 9, "people_this_week": 3,
+                                         "expected_uses": 0.2, "weeks_silent_before": 14},
+        ("term:blorp", "lore"): {"term": "blorp", "uses_this_week": 30, "people_this_week": 5, "expected_uses": 4.4,
+                                 "weeks_silent_before": 0},
+        ("term:blorp", "topic"): {"term": "blorp", "uses_this_week": 30, "people_this_week": 5,
+                                  "expected_uses": 0.3, "weeks_silent_before": 0},
+        ("lore_age:blorp:52", "lore_history"): {"term": "blorp", "first_observed": "2025-12-01",
+                                                "weeks_since_first": 52, "uses_ever": 1204, "people_ever": 17,
+                                                "peak_week": "2026-03-02", "peak_week_uses": 88},
+        ("lore_people:blorp:10", "lore_history"): {"term": "blorp", "first_observed": "2025-12-01",
+                                                   "people_ever": 10},
+        ("year_ago", "year_ago"): {"week_of": "2025-12-22", "messages_then": 3100, "people_then": 22},
+    }
+    NO_CAPTION = {"reaction_emoji"}       # a custom emoji would show as its code; skipped on purpose
+
+    def captions(self):
+        from panoptibot.observer import cards as CD
+        return {k: CD.caption({"key": k[0], "kind": k[1], "values": v}, self.LINE) for k, v in self.FACTS.items()}
+
+    def test_a_return_is_not_a_first_message(self) -> None:
+        got = self.captions()
+        self.assertEqual(got[("return:5", "people")]["text"], "First message from Sam Lee in [removed] days.")
+        self.assertEqual(got[("newcomer:5", "people")]["text"], "First message from Sam Lee.")
+        self.assertNotIn("first", got[("surge:5", "people")]["text"].lower())
+        self.assertNotIn("first", got[("pair:5:6", "pairs")]["text"].lower())
+
+    def test_every_number_comes_from_the_values(self) -> None:
+        import re
+        for (key, kind), cap in self.captions().items():
+            if cap is None:
+                continue
+            values = " ".join(str(x) for x in self.FACTS[(key, kind)].values()) + " 02:00 05:00"   # method's hours
+            for n in re.findall(r"\d[\d,]*(?:\.\d+)?", cap["text"]):
+                self.assertIn(n.replace(",", ""), values.replace(",", ""), f"{key} {kind}: {n}")
+
+    def test_every_fact_identity_has_a_caption_or_a_reason(self) -> None:
+        import re
+        src = (Path(__file__).parent.parent / "panoptibot/observer/facts.py").read_text()
+        idents = set(re.findall(r'Fact\(f?"([a-z_]+)', src)) | {"lore_age", "lore_people"}
+        made = {k.split(":")[0] for k, _ in self.FACTS}
+        self.assertEqual(idents - made, set(), "a fact identity without a synthetic case here")
+        got = self.captions()
+        for (key, kind), cap in got.items():
+            if key.split(":")[0] in self.NO_CAPTION:
+                self.assertIsNone(cap)
+            else:
+                self.assertIsNotNone(cap, key)
+
+    def test_year_ago_evidence_stays_in_its_week(self) -> None:
+        from datetime import UTC, datetime, timedelta
+        from zoneinfo import ZoneInfo
+        from panoptibot.observer import facts as F
+        from panoptibot.observer import lore as L
+        tz = ZoneInfo("Asia/Seoul")
+        wk = F.week("2026-W10", tz)
+        then = wk.shifted(-52)
+        msgs = [F.Msg(1, 1, 1, then.start - timedelta(days=200), None, "blorp", False)]
+        msgs += [F.Msg(10 + k, 2 + k % 3, 1, then.start + timedelta(hours=k), None, "blorp", False)
+                 for k in range(60)]
+        msgs += [F.Msg(100 + k, 2, 1, wk.start + timedelta(hours=k), None, "x", False) for k in range(5)]
+        h = F.History(tz, msgs, {1: "A", 2: "B", 3: "C", 4: "D"}, {1: ("c", None)}, {})
+        start = lambda at: (at.astimezone(tz) - timedelta(days=at.astimezone(tz).weekday())).date()
+        counts = L.count(((m.id, m.author, m.at, m.text) for m in h.msgs), start, frozenset())
+        periods = {p: k for k, p in enumerate(counts.periods)}
+        fact = F.year_ago(h, wk, counts, lambda w: periods.get(w.start.date()))[0]
+        self.assertEqual(fact.values["rising_terms_then"], ["blorp"])     # first used 200 days before
+        self.assertNotIn(1, fact.messages)
+        self.assertTrue(all(then.start <= h.by_id[i].at < then.end for i in fact.messages))

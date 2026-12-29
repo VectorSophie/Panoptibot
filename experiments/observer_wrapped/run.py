@@ -218,46 +218,16 @@ async def discover(llm, conn, root: Path, names: list[str], lab: dict[str, str])
 # --- cards ----------------------------------------------------------------------------------------------------
 
 def fact_card(c: dict, lab: dict[str, str]) -> dict | None:
-    """A card filled in from a fact's values: no generated text."""
-    v, k = c["values"], c["kind"]
-    L = lambda p: lab.get(p, p)
-    line = [{"id": l["id"], "author": l["author"], "label": L(l["author"]), "text": l["text"]} for l in usable(c)]
-    if k == "volume":
-        return card("chart", c, f"{v['messages']:,} messages from {v['people_active']} people. Lately a usual week is "
-                                f"about {v['median_8_weeks']:,}.", chart="days.png")
-    if k == "clock":
-        return card("chart", c, f"Busiest hour: {v['busiest_hour']}. Longest quiet stretch: "
-                                f"{v['longest_silence_hours']:g} hours.", chart="clock.png")
-    if k == "lore_new":
-        return card("development", c, f"New this week: \u201c{v['term']}\u201d, {v['uses_this_week']} uses by "
-                                      f"{v['people_this_week']} people.", lines=line[:1])
-    if k == "lore_revived":
-        return card("development", c, f"\u201c{v['term']}\u201d is back after {v['weeks_silent_before']} quiet weeks: "
-                                      f"{v['uses_this_week']} uses.", lines=line[:1])
-    if k in ("lore", "topic"):
-        return card("statistic", c, f"\u201c{v['term']}\u201d came up {v['uses_this_week']} times, against about "
-                                    f"{round(v['expected_uses'])} in a usual week.")
-    if k == "lore_history":
-        return card("comparison", c, f"\u201c{v['term']}\u201d first turned up on {v['first_observed']} "
-                                     f"({L(v['first_observed_by'])}). {v['uses_ever']:,} uses since; the busiest week "
-                                     f"was {v['peak_week']} with {v['peak_week_uses']}.")
-    if k == "year_ago":
-        return card("resurfaced", c, f"A year ago this week: {v['messages_then']:,} messages from {v['people_then']} "
-                                     "people.", lines=line[:2])
-    if k == "reactions" and line:
-        return card("resurfaced", c, f"{v['reactors']} people reacted to this one.", lines=line[:1])
-    if k == "milestone" and line:
-        return card("statistic", c, f"Message number {v['nth_message_of_theirs']:,} from {L(v['person'])}.",
-                    lines=line[:1])
-    if k == "award":
-        return card("statistic", c, f"Most messages between 2 and 5 in the morning: {L(v['person'])}, "
-                                    f"{v['messages_02_to_05']}.")
-    if k == "pairs":
-        a, b = (v["people"] + ["", ""])[:2]
-        return card("statistic", c, f"{L(a)} and {L(b)} replied to each other {v['replies_between_them']} times.")
-    if k == "people" and line:
-        return card("statistic", c, f"First message ever from {L(v['person'])}.", lines=line[:1])
-    return None
+    """A card filled in from a fact's values (production captions, keyed on the fact's identity): no generated
+    text. Until 2026-12-30 this experiment had its own templates keyed on the kind, which called a return a first
+    message; the four format variants built then keep that text for review."""
+    line = [{"id": l["id"], "author": l["author"], "label": lab.get(l["author"], l["author"]), "text": l["text"]}
+            for l in usable(c)]
+    cap = CD.caption(c, line, lambda p: lab.get(p, p))
+    if cap is None:
+        return None
+    chart = {"volume": "days.png", "clock": "clock.png"}.get(c["key"].split(":")[0], "")
+    return card(cap["type"], c, cap["text"], lines=cap["lines"], chart=chart)
 
 
 def card(type_: str, c: dict, text: str = "", *, lines=(), chart: str = "", generated: bool = False) -> dict:
