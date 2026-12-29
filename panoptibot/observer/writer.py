@@ -76,6 +76,7 @@ QUOTE = re.compile(r"[\"\u201c]([^\"\u201d]{3,})[\"\u201d]")
 BANNED = [re.compile(p, re.I) for p in (
     "\u2014", r"\bdelve", r"\btapestry", r"\btestament\b", r"in conclusion", r"buckle up", r"let'?s dive",
     r"\bas an ai\b", r"it'?s not (?:just )?\w+(?: \w+)?, it'?s", r"#\w")]
+CUT_OFF = re.compile(r"[.!?)\u201d\"'\u2019]\s*$")
 EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
 # Numbers in words are claims too. "one" is left out ("one good joke"), as are vague quantities ("several").
 WORD_NUMBERS = {w: k for k, w in enumerate("zero _ two three four five six seven eight nine ten eleven twelve thirteen "
@@ -146,6 +147,8 @@ def verify(body: str, item: dict, member_names: list[str]) -> list[str]:
         problems.append("more than one exclamation mark")
     if len(EMOJI.findall(unquoted)) > 1:
         problems.append("emoji")
+    if body.strip() and not CUT_OFF.search(body):     # a quotation mark the model left unescaped ends a JSON string
+        problems.append("looks cut off (no closing punctuation)")
     words = len(body.split())
     if not 20 <= words <= 160:
         problems.append(f"{words} words (40 to 120 wanted)")

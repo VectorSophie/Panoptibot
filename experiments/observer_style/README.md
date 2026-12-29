@@ -70,7 +70,7 @@ What the comparisons isolate (on these five weeks, by these proxies):
   most check failures among the reasoning versions (6 of 28, mostly numbers). Whether it is too flat is for the
   admins to say.
 - The quote-led version quoted little on its first run. Asked again for the members' words verbatim, it quotes
-  more, but still less than the recap. Why it holds back is not yet known.
+  more, but still less than the recap. The cause, found later the same day: see the correction below.
 - The regular expressions find no "It's not X. It's Y." forms in any version, while the model finds contrasts in
   every version. The drafts phrase their reversals in ways a pattern does not catch.
 
@@ -85,3 +85,16 @@ words).
 - The 2-GPU models in llama-swap (GLM, MiMo, DeepSeek) start outside gpuq. They were not loaded, so model choice
   was not tested beyond reasoning on and off.
 - Production is unchanged. A new voice in production waits for the admins' marks on the comparison page.
+
+## Correction (2026-12-29, after the admins' review)
+
+Every version here asked for its prose inside a JSON string under constrained decoding. When the model writes a
+plain double quote as a quotation mark, the grammar takes it as the end of the string: the text stops there and the
+JSON is still valid. A synthetic probe (invented lines, Qwen4, 20 samples each way) cut 5 of 20 JSON paragraphs
+off where a quotation began and kept no straight quotation marks at all, against 0 of 20 cut off and 6 quotation
+marks per paragraph as plain text. So the quotation counts above are depressed for every version, the quote-led
+version most, and some passing paragraphs end mid-sentence (the checks did not look for that). In one rewrite the
+model wrote `11` where the quotation marks belonged; the checks failed it as an unsupported number, but the
+comparison page still showed failed paragraphs, with a badge. The regex and model habit measures are not affected
+by this, but the length figures are slightly low. Later experiments ask for prose as plain text with members' lines
+referenced by number and filled in by code (`LLM.text`, `experiments/observer_wrapped`).

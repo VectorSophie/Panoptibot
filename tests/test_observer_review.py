@@ -163,3 +163,13 @@ class BuildGuardTest(unittest.IsolatedAsyncioTestCase):
         label = (datetime.now(UTC) + timedelta(days=3)).strftime("%G-W%V")
         with self.assertRaises(ValueError):
             await OI.build(None, None, label, ZoneInfo("Asia/Seoul"), Path("/nonexistent"))
+
+
+class CutOffTest(unittest.TestCase):
+    def test_a_paragraph_ending_where_a_quotation_began_fails(self) -> None:
+        from panoptibot.observer import writer as W
+        item = {"values": {}, "lines": ["a: synthetic line here"]}
+        cut = "Someone asked a perfectly reasonable question about the fridge and got answered with"
+        self.assertIn("looks cut off (no closing punctuation)", W.verify(cut, item, []))
+        whole = cut + " \u201csynthetic line here\u201d"
+        self.assertNotIn("looks cut off (no closing punctuation)", W.verify(whole, item, []))

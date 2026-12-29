@@ -131,8 +131,6 @@ B:
 {b}"""
 PAIR_SCHEMA = {"type": "object", "properties": {"pick": {"type": "string", "enum": ["A", "B"]}}, "required": ["pick"]}
 
-CUT_OFF = re.compile(r"[.!?)\u201d\"']\s*$")
-
 
 # --- material -------------------------------------------------------------------------------------------------
 
@@ -162,10 +160,7 @@ def check_item(c: dict, lab: dict[str, str]) -> dict:
 
 
 def problems(text: str, c: dict, lab: dict[str, str], names: list[str]) -> list[str]:
-    out = [p for p in W.verify(text, check_item(c, lab), names) if "words" not in p]
-    if text and not CUT_OFF.search(text):
-        out.append("looks cut off (no closing punctuation)")
-    return out
+    return [p for p in W.verify(text, check_item(c, lab), names) if "words" not in p]
 
 
 # --- discovery ------------------------------------------------------------------------------------------------
