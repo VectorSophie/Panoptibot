@@ -60,3 +60,9 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    async def test_text_is_unconstrained_and_returned_as_is(self) -> None:
+        self.replies = [(200, 'He said "hi" and left.')]
+        async with L.LLM(self.endpoint, "m") as llm:
+            self.assertEqual(await llm.text("p", think=False, max_tokens=10), 'He said "hi" and left.')
+        self.assertNotIn("response_format", self.bodies[0])

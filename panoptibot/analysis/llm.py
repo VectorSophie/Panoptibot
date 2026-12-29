@@ -1,4 +1,4 @@
-"""JSON-schema chat completions against the GPU host's local llama-swap endpoint (OpenAI-compatible).
+"""JSON-schema (and plain text) chat completions against the GPU host's local llama-swap endpoint (OpenAI-compatible).
 Thinking output is discarded on receipt; only the final JSON is returned. Nothing is logged."""
 from __future__ import annotations
 
@@ -50,14 +50,32 @@ class LLM:
                    info: dict | None = None) -> dict | None:
         """One call; returns the parsed object, or None when the output is not valid JSON. Connection errors and
         502/503 are retried with the spike's backoff; 429 (the endpoint busy with other work) is waited out for up to
-        BUSY_PATIENCE seconds. `info`, when given, receives the finish reason and token counts (never text)."""
+        BUSY_PATIENCE seconds. `info`, when given, receives the finish reason and token counts (never text).
+
+        Prose inside a JSON string is fragile under constrained decoding: a plain double quote the model meant as a
+        quotation mark ends the string, and the rest of the text is silently lost. Ask for prose with `text`."""
+        content = await self._call(prompt, think, max_tokens, temperature, info,
+                                   {"type": "json_schema", "json_schema": {"name": "out", "schema": schema}})
+        try:
+            out = json.loads(content)
+        except json.JSONDecodeError:
+            return None
+        return out if isinstance(out, dict) else None
+
+    async def text(self, prompt: str, *, think: bool, max_tokens: int, temperature: float = 0.0,
+                   info: dict | None = None) -> str:
+        """One unconstrained call; returns the reply text ('' when there is none). Retries as `json`."""
+        return await self._call(prompt, think, max_tokens, temperature, info, None)
+
+    async def _call(self, prompt: str, think: bool, max_tokens: int, temperature: float, info: dict | None,
+                    response_format: dict | None) -> str:
         assert self._session is not None and self._sem is not None
         body = {
             "model": self.model, "messages": [{"role": "user", "content": prompt}], "temperature": temperature,
-            "max_tokens": max_tokens,
-            "response_format": {"type": "json_schema", "json_schema": {"name": "out", "schema": schema}},
-            "chat_template_kwargs": {"enable_thinking": think},
+            "max_tokens": max_tokens, "chat_template_kwargs": {"enable_thinking": think},
         }
+        if response_format:
+            body["response_format"] = response_format
         loop = asyncio.get_running_loop()
         failures, busy_waited = 0, 0.0
         while True:
@@ -92,9 +110,4 @@ class LLM:
         if info is not None:
             info.update(finish=data["choices"][0].get("finish_reason"),
                         completion_tokens=int(usage.get("completion_tokens", 0)))
-        content = (data["choices"][0]["message"].get("content") or "").strip()  # reasoning_content is dropped
-        try:
-            out = json.loads(content)
-        except json.JSONDecodeError:
-            return None
-        return out if isinstance(out, dict) else None
+        return (data["choices"][0]["message"].get("content") or "").strip()  # reasoning_content is dropped
