@@ -16,7 +16,8 @@ rank.py):
     available it falls back to listwise choice with abstention (three shuffles, kept when picked twice), which is
     logged because it tends to pick a steady fraction of whatever it is shown;
   - facts: statistical interest at or above the floor, publishable, not featured in the last few issues, at most
-    one per kind of fact (two "came up N times" cards say the same thing twice).
+    one per family of fact (FAMILY: an expression that came up, was new, came back or turned a year old is one
+    family; a newcomer, a return and a surge another), since two cards of one family read as the same thing twice.
 How many cards an issue has follows from that; nothing fills space.
 """
 from __future__ import annotations
@@ -102,6 +103,8 @@ Items:
 {items}"""
 LIST_SCHEMA = {"type": "object", "properties": {"picks": {"type": "array", "items": {"type": "integer"}}},
                "required": ["picks"]}
+FAMILY = {"newcomer": "people", "return": "people", "surge": "people", "pair": "pairs", "first_reply": "pairs",
+          "term": "expressions", "lore_age": "expressions", "lore_people": "expressions"}   # the rest: their own
 PROMPT_SHA = hashlib.sha256((DISCOVER + GROUNDED + PAIR + LIST).encode()).hexdigest()[:12]
 
 
@@ -194,20 +197,21 @@ async def listwise(model, items: list[tuple[str, str]], seed: str) -> set[str]:
 
 def choose_facts(cands: list[dict], recent: set[str], lab: dict[str, str]) -> list[tuple[dict, dict]]:
     """(candidate, card) for the facts chosen: publishable, at or above the floor, not featured recently, the most
-    interesting of each kind. The volume chart is always first."""
-    out, kinds = [], set()
+    interesting of each family. The volume chart is always first."""
+    out, families = [], set()
     for c in sorted((c for c in cands if c["kind"] != "incident"), key=lambda c: -c.get("interest", 0)):
         ident = c["key"].split(":")[0]
         if ident == "clock" or (c.get("screen") and not c["screen"].get("publishable")):
             continue
-        if ident != "volume" and (c.get("interest", 0) < ED.FLOOR or c["key"] in recent or (ident, c["kind"]) in kinds):
+        family = FAMILY.get(ident, ident)
+        if ident != "volume" and (c.get("interest", 0) < ED.FLOOR or c["key"] in recent or family in families):
             continue
         line = [{"id": l["id"], "author": l["author"], "label": lab.get(l["author"], l["author"]), "text": l["text"]}
                 for l in ED.safe_lines(c)]
         cap = CD.caption(c, line, lambda p: lab.get(p, p))
         if cap is None:
             continue
-        kinds.add((ident, c["kind"]))
+        families.add(family)
         out.append((c, card(cap["type"], c, cap["text"], lines=cap["lines"],
                             chart="days.png" if ident == "volume" else "")))
     return sorted(out, key=lambda x: x[0]["key"] != "volume")

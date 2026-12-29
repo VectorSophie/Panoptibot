@@ -261,7 +261,7 @@ def _method(issue: dict) -> str:
     return (f"<p>Minimal layout. Conversations: {E(str(notes.get('rule', '')))}; "
             f"{notes.get('with_an_observation', '?')} of {notes.get('conversations_screened_publishable', '?')} "
             f"publishable conversations had an observation that passed the checks, {notes.get('conversations_chosen', '?')} "
-            "were chosen. Facts: statistical interest at or above the floor, not featured recently, one per kind, "
+            "were chosen. Facts: statistical interest at or above the floor, not featured recently, one per family, "
             "captions filled in from their values. The screen, the observations and the comparisons are model "
             "judgements, not human review; the reference examples are the admins'.</p>"
             f"<h3>As Discord messages</h3>{CD.discord_preview_html('', issue['cards'])}")
