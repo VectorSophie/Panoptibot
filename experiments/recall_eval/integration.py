@@ -184,6 +184,7 @@ async def main(mode: str) -> None:
                     rows[name].append(r)
             result["sets"] = {n: summary(rs) for n, rs in rows.items()}
             result["real_ranks"] = [(r["before"], r["after"]) for r in rows["real"]]
+            result["rows"] = {n: [(r["before"], r["after"], r["outcome"]) for r in rs] for n, rs in rows.items()}
         elif mode == "load":
             result["levels"] = {}
             for level in (1, 2, 4):
