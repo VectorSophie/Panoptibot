@@ -17,6 +17,8 @@ so privacy refresh applies to them as to every draft.
 
 generate   write the versions (GPU host; loads the local model through llama-swap)
 measure    habit counts per version (experiments/observer_style/habits.py); prints counts only
+judge      the local model marks which of the editor's listed habits each paragraph shows (a model's judgement,
+           not a human label, and it shares the writer's blind spots); prints rates only
 
 Env: ANALYSIS_ENV_FILE, OBSERVER_DIR. Prints counts only.
 """
@@ -290,11 +292,66 @@ def measure() -> None:
         print(name[:22].ljust(22) + " ".join(str(r[k])[:9].rjust(9) for k in keys))
 
 
+HABITS = {
+    "contrast": "a contrast or reversal setup, such as \"It's not X. It's Y.\" or \"X didn't happen. Y did.\"",
+    "list_of_three": "a list of three used as the sentence's shape",
+    "dramatic": "an artificially dramatic declaration or artificial suspense",
+    "personified": "a weekday, number, statistic, word or ordinary object given intentions for comic effect",
+    "bureaucratic": "official or bureaucratic wording used for comic effect",
+    "punchline": "a forced punchline closing the paragraph",
+    "explained_joke": "a joke explained after it is made",
+    "philosophical": "a generic observation about life, people or friendship",
+    "self_reference": "the narrator commenting on itself or the publication",
+    "fragments": "short fragments repeated for dramatic emphasis",
+    "formula": "a formulaic opening or closing sentence",
+    "transition": "an unnecessary transition linking unrelated things",
+}
+JUDGE = """Below is one paragraph from a humorous weekly recap of a group chat. For each habit, answer true if the
+paragraph clearly shows it, false otherwise. Quoted chat lines (in double quotes) are the members' own words: judge
+only the writer's text around them.
+
+Habits:
+{habits}
+
+Paragraph:
+{text}"""
+JUDGE_SCHEMA = {"type": "object", "properties": {k: {"type": "boolean"} for k in HABITS}, "required": list(HABITS)}
+
+
+async def judge() -> None:
+    root = Path(os.environ["OBSERVER_DIR"]).expanduser()
+    habits = "\n".join(f"- {k}: {v}" for k, v in HABITS.items())
+    async with LLM(os.environ["LLM_ENDPOINT"], os.environ.get("LLM_MODEL", "Qwen4-35B-A3B"), concurrency=8) as llm:
+        async def one(text: str) -> dict | None:
+            out = await llm.json(JUDGE.format(habits=habits, text=text), JUDGE_SCHEMA, think=True, max_tokens=4000)
+            return out if isinstance(out, dict) else None
+
+        rows = {}
+        for name, store in versions(root).items():
+            texts = [s["body"] for p in sorted(store.iterdir()) if (p / "issue.json").exists()
+                     for s in OI.load_issue(store, p.name)["text"]["sections"]
+                     if s.get("ok") and not s.get("dropped") and s.get("body")]
+            outs = [o for o in await asyncio.gather(*map(one, texts)) if o]
+            words = sum(len(t.split()) for t in texts)
+            rows[name] = {"paragraphs": len(outs), "failed": len(texts) - len(outs),
+                          **{k: round(100 * sum(bool(o.get(k)) for o in outs) / max(words, 1), 2) for k in HABITS},
+                          "any_share": round(sum(any(o.get(k) for k in HABITS) for o in outs) / max(len(outs), 1), 2)}
+    OI._write(root / "style_judge.json", json.dumps({"note": "local model judgement, per 100 words", "rows": rows},
+                                                    indent=1))
+    keys = list(next(iter(rows.values())))
+    print("version (per 100 words)".ljust(24) + " ".join(k[:9].rjust(9) for k in keys))
+    for name, r in rows.items():
+        print(name[:24].ljust(24) + " ".join(str(r[k]).rjust(9) for k in keys))
+    print("llm", llm.usage.as_dict())
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "generate":
         asyncio.run(generate(sys.argv[2:] or list(MODES)))
     elif cmd == "measure":
         measure()
+    elif cmd == "judge":
+        asyncio.run(judge())
     else:
         sys.exit(__doc__)
