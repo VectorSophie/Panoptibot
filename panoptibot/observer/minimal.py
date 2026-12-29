@@ -12,7 +12,7 @@ and says whether it holds one specific thing worth seeing again; a second call c
 Selection has no quotas and no absolute model scores, which did not discriminate (experiments/observer_wrapped,
 rank.py):
   - conversations: compared with the admins' reference examples (REFERENCES, private, message ids only), each in
-    both orders; a conversation is chosen when it wins both orders against most references. With no reference
+    both orders; a conversation is chosen when it wins both orders against at least half of them. With no reference
     available it falls back to listwise choice with abstention (three shuffles, kept when picked twice), which is
     logged because it tends to pick a steady fraction of whatever it is shown;
   - facts: statistical interest at or above the floor, publishable, not featured in the last few issues, at most
@@ -239,10 +239,10 @@ async def layout(model, cands: list[dict], h, root: Path, label: str, recent: se
              "references": len(refs)}
     if refs:
         wins = await asyncio.gather(*(beats(model, text_of(c, lab), refs) for c in usable))
-        chosen = [c for c, w in zip(usable, wins) if w * 2 > len(refs)]
+        chosen = [c for c, w in zip(usable, wins) if w * 2 >= len(refs)]
         for c, w in zip(usable, wins):
             c["reference_wins"] = w
-        notes["rule"] = "beats most reference examples in both orders"
+        notes["rule"] = "beats at least half the reference examples in both orders"
     else:
         keep = await listwise(model, [(c["key"], text_of(c, lab)) for c in usable], f"{SEED}:{label}")
         chosen = [c for c in usable if c["key"] in keep]
