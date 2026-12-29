@@ -263,6 +263,11 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(issue["layout_notes"]["rule"].startswith("beats"))
                     chosen = next(c for c in issue["candidates"] if c["key"] == f"conv:{cid}")
                     self.assertEqual((chosen["selected"], chosen["reference_wins"]), (True, 1))
+                    # a reference example in its own week is chosen without being compared with itself
+                    (mini / "references.json").write_text(json.dumps([{"key": f"conv:{cid}", "messages": [1, 2, 3],
+                                                                        "chosen_by": "test", "note": "synthetic"}]))
+                    issue = await OI.build(conn, FakeModel(), WEEK, TZ, mini)
+                    self.assertTrue(next(c for c in issue["candidates"] if c["key"] == f"conv:{cid}")["selected"])
                     issue = await OI.notes(conn, mini, WEEK, {"week": WEEK, "sections": {
                         f"conv:{cid}": {"verdict": "keep"}}}, "tester")             # marks on a card are kept
                     self.assertEqual(list(issue["review_notes"][-1]["sections"]), [f"conv:{cid}"])

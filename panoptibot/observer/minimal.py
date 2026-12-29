@@ -238,14 +238,19 @@ async def layout(model, cands: list[dict], h, root: Path, label: str, recent: se
     for c, d in zip(convs, found):
         c["discovery"] = d
     refs = references(root, h, lab)
-    usable = [c for c in convs if c["discovery"].get("usable") and c["key"] not in {r["key"] for r in refs}]
+    own = {r["key"] for r in refs}                 # a reference in its own week is chosen, not compared with itself
+    usable = [c for c in convs if c["discovery"].get("usable")]
     notes = {"conversations_screened_publishable": len(convs), "with_an_observation": len(usable),
              "references": len(refs)}
     if refs:
-        wins = await asyncio.gather(*(beats(model, text_of(c, lab), refs) for c in usable))
-        chosen = [c for c, w in zip(usable, wins) if w * 2 >= len(refs)]
-        for c, w in zip(usable, wins):
+        others = [c for c in usable if c["key"] not in own]
+        wins = await asyncio.gather(*(beats(model, text_of(c, lab), refs) for c in others))
+        chosen = [c for c in usable if c["key"] in own] + [c for c, w in zip(others, wins) if w * 2 >= len(refs)]
+        for c, w in zip(others, wins):
             c["reference_wins"] = w
+        for c in usable:
+            if c["key"] in own:
+                c["reference_wins"] = len(refs)
         notes["rule"] = "beats at least half the reference examples in both orders"
     else:
         keep = await listwise(model, [(c["key"], text_of(c, lab)) for c in usable], f"{SEED}:{label}")
