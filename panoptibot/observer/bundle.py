@@ -80,7 +80,8 @@ def build(root: Path) -> str:
                     for w in sorted(v.iterdir()) if (w / "review.html").exists()]
     entries += [(f"r-{n}", label, root / f"{n}.html", "Reports") for n, label in
                 (("lore", "Lore Evolution"), ("chronicle", "Chronicle"), ("atlas", "Culture Atlas"))]
-    entries += [("a-audit", "Audit probe cases", root.parent / "audit_probe" / "cases.html", "Audit")]
+    entries += [("a-audit", "Audit probe cases", root.parent / "audit_probe" / "cases.html", "Audit"),
+                ("a-screen", "Screening cases", root / "rank_compare" / "screen_cases.html", "Audit")]
     sections, nav, extra_css, group = [], [], [], None
     for pid, label, path, heading in entries:
         if not path.exists():
