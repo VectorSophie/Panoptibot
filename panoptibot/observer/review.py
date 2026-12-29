@@ -13,7 +13,8 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
-PAGES = {"lore": ("lore",), "chronicle": ("chronicle",), "atlas": ("atlas",), "style": ("style",), "formats": ("formats",)}   # page -> kinds of marks it has
+PAGES = {"lore": ("lore",), "chronicle": ("chronicle",), "atlas": ("atlas",), "style": ("style",),   # page -> kinds
+         "formats": ("formats",), "models": ("models",)}                                    # of marks it has
 
 
 def _path(root: Path, page: str) -> Path:

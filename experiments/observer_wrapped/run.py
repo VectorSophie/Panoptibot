@@ -170,7 +170,7 @@ def problems(text: str, c: dict, lab: dict[str, str], names: list[str]) -> list[
 
 # --- discovery ------------------------------------------------------------------------------------------------
 
-async def discover_one(llm, c: dict, lab: dict[str, str], names: list[str]) -> dict:
+async def discover_one(llm, c: dict, lab: dict[str, str], names: list[str], ground: bool = True) -> dict:
     v = c["values"]
     lines = usable(c)
     context = f"{v.get('messages')} messages, {v.get('people')} people, over {v.get('span_hours')} hours"
@@ -181,7 +181,7 @@ async def discover_one(llm, c: dict, lab: dict[str, str], names: list[str]) -> d
     ns = {l["n"] for l in lines}
     d = {**out, "grounding": [n for n in out["grounding"] if n in ns], "exchange": [n for n in out["exchange"] if n in ns]}
     d["checks"] = problems(d["observation"], c, lab, names) if d["worth_including"] else []
-    if d["worth_including"] and d["observation"]:
+    if ground and d["worth_including"] and d["observation"]:
         g = await llm.json(GROUNDED.format(sentence=d["observation"], lines=numbered(lines, lab)), GROUNDED_SCHEMA,
                            think=True, max_tokens=4000)
         d["grounded"] = g.get("verdict") if isinstance(g, dict) else "failed"
