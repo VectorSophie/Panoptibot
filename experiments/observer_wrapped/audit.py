@@ -18,6 +18,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from panoptibot.observer import editor as ED
 from panoptibot.observer import issue as OI
 from panoptibot.observer import writer as W
 
@@ -30,8 +31,7 @@ def enforcement(root: Path) -> dict:
         for issue in OI.history(store, "\uffff"):
             cands = {c["key"]: c for c in issue["candidates"]}
             kept_out = {k for k, c in cands.items() if c["screen"] and not c["screen"].get("publishable")}
-            unsafe_ids = {l["id"] for c in cands.values() for l in c["lines"]
-                          if l["n"] in set((c["screen"] or {}).get("unsafe_lines") or [])}
+            unsafe_ids = {i for c in cands.values() for i in ED.screened_out(c)}   # numbers were wrong for facts
             blocked_text = [W._norm(l["text"]) for k in kept_out for l in cands[k]["lines"]]
             pieces = [(s.get("items") or [s["item"]], s.get("body", ""), []) for s in issue["text"]["sections"]
                       if s.get("body") and not s.get("dropped")]

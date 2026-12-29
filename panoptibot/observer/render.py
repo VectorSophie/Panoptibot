@@ -14,6 +14,8 @@ import statistics
 from collections import Counter
 from datetime import timedelta
 
+from panoptibot.observer import editor as ED
+
 ACCENT, USUAL, INK = "#3a6ea5", "#c4c4c4", "#222222"
 E = html.escape
 DISCORD_LIMIT = 2000
@@ -341,10 +343,10 @@ human review. Every number, quotation and name in a passing section was checked 
 
 def _evidence(c: dict, issue: dict) -> str:
     vals = "".join(f"<tr><td>{E(k)}</td><td>{E(str(v))}</td></tr>" for k, v in c.get("values", {}).items())
-    unsafe = set((c.get("screen") or {}).get("unsafe_lines") or [])
+    unsafe = ED.screened_out(c)
     best = set((c.get("read") or {}).get("best_lines") or [])
     lines = "".join(
-        f"<div class='line{' x' if l['n'] in unsafe else ' q' if l['n'] in best else ''}'>[{l['n']}] "
+        f"<div class='line{' x' if l['id'] in unsafe else ' q' if l['n'] in best else ''}'>[{l['n']}] "
         f"<strong>{E(l['author'])}</strong> <span class='meta'>{E(l['at'])} · {l['id']}</span><br>{E(l['text'])}</div>"
         for l in c.get("lines", []))
     screen = c.get("screen") or {}

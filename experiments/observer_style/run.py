@@ -39,6 +39,7 @@ load_dotenv(os.environ.get("ANALYSIS_ENV_FILE", ".env.analysis"))
 
 from panoptibot.analysis.llm import LLM              # noqa: E402
 from panoptibot.analysis.store import code_version   # noqa: E402
+from panoptibot.observer import editor as ED         # noqa: E402
 from panoptibot.observer import issue as OI          # noqa: E402
 from panoptibot.observer import writer as W          # noqa: E402
 
@@ -144,9 +145,8 @@ def prompt_sha(name: str) -> str:
 def item(c: dict) -> dict:
     """What a version sees of a selected candidate: more of the members' lines than production (screened-unsafe ones
     left out, the editor's picks starred), and the editor's hook as a private note."""
-    unsafe = set((c.get("screen") or {}).get("unsafe_lines") or [])
     best = set((c.get("read") or {}).get("best_lines") or [])
-    lines = [l for l in c.get("lines", []) if l["n"] not in unsafe][:LINES_PER_ITEM]
+    lines = ED.safe_lines(c)[:LINES_PER_ITEM]     # by message id; numbers were wrong for facts until 2026-12-30
     out = {"key": c["key"], "kind": c["kind"], "values": c["values"],
            "lines": [f"{'*' if l['n'] in best else ''}{l['author']}: {l['text']}" for l in lines]}
     if c.get("read"):

@@ -264,3 +264,62 @@ class CaptionTest(unittest.TestCase):
         self.assertEqual(fact.values["rising_terms_then"], ["blorp"])     # first used 200 days before
         self.assertNotIn(1, fact.messages)
         self.assertTrue(all(then.start <= h.by_id[i].at < then.end for i in fact.messages))
+
+
+class ScreenIdsTest(unittest.IsolatedAsyncioTestCase):
+    """Synthetic: a fact quoting the middle message of nine; the screen sees all nine and excludes line 5, which is
+    the quoted message itself (the numbering bug behind four draft sections until 2026-12-30)."""
+    def setUp(self) -> None:
+        from datetime import UTC, datetime, timedelta
+        from zoneinfo import ZoneInfo
+        from panoptibot.observer import facts as F
+        t0 = datetime(2026, 3, 2, tzinfo=UTC)
+        msgs = [F.Msg(100 + k, 1 + k % 2, 7, t0 + timedelta(minutes=k), None,
+                      "secret synthetic line" if k == 4 else f"ordinary synthetic line {k}", False) for k in range(9)]
+        self.h = F.History(ZoneInfo("UTC"), msgs, {1: "Sam Lee", 2: "Rowan T"}, {7: ("c", None)}, {})
+
+    async def test_unsafe_numbers_become_the_ids_the_screen_saw(self) -> None:
+        from panoptibot.observer import editor as ED
+        from panoptibot.observer import facts as F
+        from panoptibot.observer import issue as OI
+        from panoptibot.observer import writer as W
+        fact = F.Fact("reacted:104", "reactions", {"person": "Sam Lee", "reactors": 5, "channel": "c"}, 0.5, "m",
+                      people=[1], messages=[104])
+        c = ED.from_fact(self.h, fact)
+        self.assertEqual([l["n"] for l in c.lines], [1])               # the fact's own numbering
+
+        class Screen:
+            async def json(self, prompt, schema, **_):
+                n = next(int(x.split("]")[0]) for x in prompt.split("[")[1:] if "secret" in x.split("\n")[0])
+                return {"publishable": True, "categories": ["humiliation"], "unsafe_lines": [n], "reason": "synthetic"}
+        await ED.screen(Screen(), [c], OI.context_of(self.h))
+        self.assertEqual(c.screen["unsafe_lines"], [5])
+        self.assertEqual(c.screen["unsafe_ids"], [104])
+        self.assertEqual(ED.safe_lines(c), [])
+        self.assertEqual(W.item_for_prompt(c.as_dict())["lines"], [])
+        stored = {**c.as_dict(), "screen": {k: v for k, v in c.screen.items() if k != "unsafe_ids"}}
+        self.assertEqual(ED.safe_lines(stored), [])                     # older stores: a fact loses all its lines
+
+    async def test_read_and_writer_never_see_kept_out_lines_or_generated_titles(self) -> None:
+        from panoptibot.observer import editor as ED
+        from panoptibot.observer import facts as F
+        from panoptibot.observer import writer as W
+        inc = F.Incident("conv:1", 1, None, "synthetic title", "synthetic description", "c",
+                         [m.id for m in self.h.msgs], [1, 2], F.features(self.h, self.h.msgs, 9), [])
+        c = ED.from_incident(self.h, inc)
+        secret_n = next(l["n"] for l in c.lines if "secret" in l["text"])
+        c.screen = {"publishable": True, "categories": [], "unsafe_lines": [secret_n],
+                    "unsafe_ids": [next(l["id"] for l in c.lines if l["n"] == secret_n)], "reason": "synthetic"}
+        seen = []
+
+        class Reader:
+            async def json(self, prompt, schema, **_):
+                seen.append(prompt)
+                return {"entertainment": 2, "hook": "synthetic hook", "best_lines": [secret_n]}
+        await ED.read(Reader(), [c])
+        self.assertNotIn("secret", seen[0])
+        self.assertNotIn("synthetic title", seen[0])
+        item = W.item_for_prompt(c.as_dict())
+        self.assertFalse(any("secret" in l for l in item["lines"]))
+        self.assertNotIn("title", item["values"])
+        self.assertNotIn("description", item["values"])

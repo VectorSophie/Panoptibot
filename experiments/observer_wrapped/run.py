@@ -135,8 +135,7 @@ PAIR_SCHEMA = {"type": "object", "properties": {"pick": {"type": "string", "enum
 # --- material -------------------------------------------------------------------------------------------------
 
 def usable(c: dict) -> list[dict]:
-    unsafe = set((c.get("screen") or {}).get("unsafe_lines") or [])
-    return [l for l in c.get("lines", []) if l["n"] not in unsafe]
+    return ED.safe_lines(c)       # by message id; numbers were wrong for facts until 2026-12-30
 
 
 def numbered(lines: list[dict], lab: dict[str, str]) -> str:

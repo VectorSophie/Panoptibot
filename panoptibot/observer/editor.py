@@ -127,25 +127,60 @@ def from_fact(h: F.History, f: F.Fact) -> Candidate:
 
 async def screen(model, cands: list[Candidate], context_of) -> None:
     """Sets `screen` on every candidate with quotable lines. `context_of(cand)` gives the lines the model sees
-    (for a single quoted message, its neighbours too). A failed call counts as not publishable."""
+    (for a single quoted message, its neighbours too). A failed call counts as not publishable.
+
+    The model names unsafe lines by their number in that context, and a fact's context numbers its quoted message
+    and neighbours 1 to 9 while the fact's own lines start at 1: until 2026-12-30 the numbers were applied to the
+    fact's own lines, so a screen excluding the quoted message itself (usually line 5) excluded nothing, and four
+    draft sections quoted such a message. `unsafe_ids` records the excluded message ids from the context the
+    model actually saw; everything downstream filters by id (`screened_out`)."""
     async def one(c: Candidate) -> None:
         if not c.lines:
-            c.screen = {"publishable": True, "categories": [], "unsafe_lines": [], "reason": "no quoted material"}
+            c.screen = {"publishable": True, "categories": [], "unsafe_lines": [], "unsafe_ids": [],
+                        "reason": "no quoted material"}
             return
-        out = await model.json(SCREEN_PROMPT.format(lines=numbered(context_of(c))), SCREEN_SCHEMA, think=True,
+        context = context_of(c)
+        out = await model.json(SCREEN_PROMPT.format(lines=numbered(context)), SCREEN_SCHEMA, think=True,
                                max_tokens=3000)
-        c.screen = out if isinstance(out, dict) and "publishable" in out else {
-            "publishable": False, "categories": ["other_sensitive"], "unsafe_lines": [], "reason": "screen failed"}
+        if not (isinstance(out, dict) and "publishable" in out):
+            out = {"publishable": False, "categories": ["other_sensitive"], "unsafe_lines": [], "reason": "screen failed"}
+        by_n = {l["n"]: l["id"] for l in context}
+        out["unsafe_ids"] = sorted({by_n[n] for n in out.get("unsafe_lines") or [] if n in by_n})
+        c.screen = out
     await asyncio.gather(*map(one, cands))
 
 
+def screened_out(c: dict | Candidate) -> set[int]:
+    """Message ids the screen kept out of a candidate. Older stored issues have only the context numbers: for an
+    incident those are its own line numbers; for a fact they cannot be mapped back here, so all its lines count as
+    kept out."""
+    get = c.get if isinstance(c, dict) else lambda k, d=None: getattr(c, k, d)
+    sc, lines = get("screen") or {}, get("lines") or []
+    if "unsafe_ids" in sc:
+        return set(sc["unsafe_ids"])
+    numbers = set(sc.get("unsafe_lines") or [])
+    if not numbers:
+        return set()
+    if get("kind") == "incident":
+        return {l["id"] for l in lines if l["n"] in numbers}
+    return {l["id"] for l in lines}
+
+
+def safe_lines(c: dict | Candidate) -> list[dict]:
+    """A candidate's lines without the ones the screen kept out (numbers unchanged)."""
+    out = screened_out(c)
+    return [l for l in (c.get("lines") if isinstance(c, dict) else c.lines) or [] if l["id"] not in out]
+
+
 async def read(model, cands: list[Candidate]) -> None:
-    """The entertainment read, for publishable incidents only."""
+    """The entertainment read, for publishable incidents only. It sees only the lines the screen let through and
+    no generated title: the hook it writes goes to the writer, and a title is written from the whole conversation,
+    which the screen never saw."""
     async def one(c: Candidate) -> None:
         v = c.values
-        context = f"{v['messages']} messages, {v['people']} people, in {v['channel']}; title: {v['title']}"
-        out = await model.json(READ_PROMPT.format(context=context, lines=numbered(c.lines)), READ_SCHEMA, think=False,
-                               max_tokens=600)
+        context = f"{v['messages']} messages, {v['people']} people, in {v['channel']}"
+        out = await model.json(READ_PROMPT.format(context=context, lines=numbered(safe_lines(c))), READ_SCHEMA,
+                               think=False, max_tokens=600)
         c.read = out if isinstance(out, dict) and "entertainment" in out else {"entertainment": 0, "hook": "",
                                                                                  "best_lines": []}
     await asyncio.gather(*(one(c) for c in cands if c.kind == "incident" and c.screen and c.screen["publishable"]))

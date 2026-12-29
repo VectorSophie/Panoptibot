@@ -12,6 +12,8 @@ import json
 import re
 import unicodedata
 
+from panoptibot.observer import editor as ED
+
 VOICE = """You write The Weekly Observer, the weekly report on a private Discord server of friends, in the voice of
 its resident observer: a dry, seemingly omniscient narrator who has watched everything and is mildly, theatrically
 unimpressed. The server began as a joke about a prison for the lustful; the observer is, loosely, its warden and
@@ -86,14 +88,18 @@ WORD_NUMBERS |= {"thirty": 30, "forty": 40, "fifty": 50, "hundred": 100, "thousa
 WORD_NUMBER = re.compile(r"\b(" + "|".join(WORD_NUMBERS) + r")\b", re.I)
 
 
+UNSCREENED_VALUES = ("title", "description")   # written from the whole conversation, which the screen never saw
+
+
 def item_for_prompt(c: dict) -> dict:
-    """What the writer sees of a candidate: key, kind, values, the editor's hook and the quotable lines."""
-    unsafe = set((c.get("screen") or {}).get("unsafe_lines") or [])
+    """What the writer sees of a candidate: key, kind, values, the editor's hook and the quotable lines. Never a
+    line the screen kept out, and never a generated title or description (see UNSCREENED_VALUES)."""
     best = set((c.get("read") or {}).get("best_lines") or [])
-    lines = [l for l in c.get("lines", []) if l["n"] not in unsafe]
+    lines = ED.safe_lines(c)
     if c["kind"] == "incident":
         lines = [l for l in lines if l["n"] in best] or lines[:6]
-    out = {"key": c["key"], "kind": c["kind"], "values": c["values"],
+    values = {k: v for k, v in c["values"].items() if k not in UNSCREENED_VALUES}
+    out = {"key": c["key"], "kind": c["kind"], "values": values,
            "lines": [f"{l['author']}: {l['text']}" for l in lines]}
     if c.get("read"):
         out["hook"] = c["read"].get("hook", "")
