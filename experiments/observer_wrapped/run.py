@@ -398,10 +398,9 @@ async def approach(name: str, llm, issue: dict, lab, names) -> tuple[str, list[d
         vol = next((k for c, k in facts if c["kind"] == "volume"), None)
         return head, cards + ([vol] if vol else []), {"finish": written["finish"]}
     if name == "wrapped-d-ranked":
-        pool = [(c, found_card(c, lab)) for c in finds] + [(c, k) for c, k in facts if c["kind"] != "clock"]
-        pool.sort(key=lambda x: -(x[0]["discovery"]["strength"] / 3 if x[0]["kind"] == "incident"
-                                  else x[0].get("interest", 0)))
-        pool = pool[:POOL_D]
+        # half conversations, half facts: their prior scores are not comparable, which is why this compares them
+        pool = ([(c, found_card(c, lab)) for c in finds][:POOL_D // 2]
+                + [(c, k) for c, k in facts if c["kind"] != "clock"][:POOL_D // 2])
         rates = await pairwise(llm, pool)
         keep = [(r, c, k) for r, (c, k) in zip(rates, pool) if r >= 0.5]
         keep.sort(key=lambda x: -x[0])
