@@ -16,12 +16,15 @@ Orderings of the candidate conversations, all cheap and available without a GPU:
   rrf      reciprocal rank fusion over the conversation's message hits (k=60)
   bm25     BM25 over the conversation's visible text in the slice (no embedding at all)
   hybrid   reciprocal rank fusion of max and bm25 (k=60)
+  mix      max and rrf interleaved (one from each in turn, no repeats): the head keeps the production order, which
+           exact-quote queries need, and the window the generative reranker reads also holds what rrf finds
 
 Writes depth.json to RECALL_EVAL_DIR. Env as integration.py.
 """
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import math
 import os
@@ -48,7 +51,7 @@ HIT_LIMIT = 2000
 CUTOFFS = ("2026-12-01", "2026-11-15", "2026-11-01", "2026-10-01", "2025-01-01")   # the last is everything indexed
 K_RRF = 60
 TOKEN = re.compile(r"\w\w+")
-METHODS = ("max", "sum3", "rrf", "bm25", "hybrid")
+METHODS = ("max", "sum3", "rrf", "bm25", "hybrid", "mix")
 
 
 class BM25:
@@ -101,6 +104,16 @@ def fuse(*lists: list[int]) -> list[int]:
         for rank, c in enumerate(lst[:1000], 1):
             score[c] += 1 / (K_RRF + rank)
     return [c for c, _ in score.most_common()]
+
+
+def interleave(a: list[int], b: list[int]) -> list[int]:
+    out, seen = [], set()
+    for pair in itertools.zip_longest(a, b):
+        for c in pair:
+            if c is not None and c not in seen:
+                seen.add(c)
+                out.append(c)
+    return out
 
 
 def first(order: list[int], wanted: set[int]) -> int | None:
@@ -156,6 +169,7 @@ async def main() -> None:
                 o = orders(hits, conv_of, visible)
                 o["bm25"] = sl["bm25"].rank(q)
                 o["hybrid"] = fuse(o["max"], o["bm25"])
+                o["mix"] = interleave(o["max"], o["rrf"])
                 for m in METHODS:
                     ranks[name][f"{kind}|{m}"].append((inside, first(o[m], wanted)))
             if k % 20 == 0:
@@ -168,6 +182,7 @@ async def main() -> None:
             result["everything"][m] = {kind: table(got(CUTOFFS[-1], kind, m, False)) for kind in kinds}
             result["growth"][m] = {n: {kind: table(got(n, kind, m, True)) for kind in kinds if got(n, kind, m, True)}
                                    for n in CUTOFFS}
+        result["per_query"] = {n: {key: [r for _, r in v] for key, v in ranks[n].items()} for n in CUTOFFS}
         result["real_ranks_by_slice"] = {n: {m: got(n, "real", m, False) for m in METHODS} for n in CUTOFFS}
     save("depth.json", result)
     print(json.dumps({"slices": result["slices"], "max": result["everything"]["max"],
