@@ -31,7 +31,11 @@ The only human judgements available are the admins' two W51 examples ([removed] 
 [removed]). A local model finds which W51 conversations match those
 descriptions; whether each rule keeps them is reported, and is anecdotal.
 
-Writes OBSERVER_DIR/rank_compare/<week>.json (resumable) and summary.json. Env as run.py.
+A second run (--anchor) uses the admins' W51 games example, the one item a person called good, as a fixed reference:
+every candidate any rule kept, every control, is compared with it in both orders, and counts as above the bar when
+it wins both (strict) or at least one (lenient). The reference is the same in every week.
+
+Writes OBSERVER_DIR/rank_compare/<week>.json (resumable), summary.json and anchor.json. Env as run.py.
 """
 from __future__ import annotations
 
@@ -344,6 +348,49 @@ async def main() -> None:
         print("llm", llm.usage.as_dict())
 
 
+async def anchor() -> None:
+    root = Path(os.environ["OBSERVER_DIR"]).expanduser()
+    d = root / "rank_compare"
+    weeks = [json.loads(p.read_text()) for p in sorted(d.glob("2026-W*.json"))]
+    w51 = next(w for w in weeks if w["week"] == "2026-W51")
+    ref_key = w51["matches"]["games"][0]
+    async with await psycopg.AsyncConnection.connect(os.environ["ANALYSIS_DATABASE_URL"]) as conn, \
+            LLM(os.environ["LLM_ENDPOINT"], os.environ.get("LLM_MODEL", "Qwen4-35B-A3B"), concurrency=8) as llm:
+        await OI.refresh_all(conn, root)
+        names = sorted(n for (n,) in await (await conn.execute("SELECT display_name FROM v_members")).fetchall())
+        lab = CD.labels(names)
+        ref = next(x for x in items_of(OI.load_issue(root / "variants" / WR.DISCOVERY, "2026-W51"), lab)
+                   if x["key"] == ref_key)
+        out = {}
+        for w in weeks:
+            items = {x["key"]: x for x in items_of(OI.load_issue(root / "variants" / WR.DISCOVERY, w["week"]), lab)}
+            keys = [x["key"] for x in w["items"]]
+            pool = ({x["key"] for x in w["items"] if x["absolute"] or x["type"].startswith("control")}
+                    | listwise_keep(w) | {k for k, p in zip(keys, w["bt"]["vs_control"]) if p >= 0.9}) - {ref_key}
+
+            async def vs(k: str) -> int:
+                a = await llm.json(WR.PAIR.format(a=items[k]["text"], b=ref["text"]), WR.PAIR_SCHEMA, think=False,
+                                   max_tokens=20)
+                b = await llm.json(WR.PAIR.format(a=ref["text"], b=items[k]["text"]), WR.PAIR_SCHEMA, think=False,
+                                   max_tokens=20)
+                return (isinstance(a, dict) and a.get("pick") == "A") + (isinstance(b, dict) and b.get("pick") == "B")
+            pool = sorted(pool)
+            wins = dict(zip(pool, await asyncio.gather(*(vs(k) for k in pool))))
+            typ = {x["key"]: x["type"] for x in w["items"]}
+            lw = listwise_keep(w)
+            row = {"compared": len(pool)}
+            for name, need in (("strict", 2), ("lenient", 1)):
+                above = {k for k, n in wins.items() if n >= need}
+                row[name] = {"kept": sum(not typ[k].startswith("control") for k in above),
+                             "facts": sum(typ[k] == "fact" for k in above),
+                             "controls": {t: sum(typ[k] == t for k in above) for t in ("control_synthetic", "control_real")},
+                             "of_listwise": len(above & lw), "of_absolute": sum(1 for k in above if items[k]["absolute"])}
+            out[w["week"]] = row
+            OI._write(d / f"anchor-{w['week']}.json", json.dumps({"reference": ref_key, "wins": wins}))
+        OI._write(d / "anchor.json", json.dumps({"summary": out, "llm": llm.usage.as_dict()}, indent=1))
+        print(json.dumps(out))
+
+
 def summary_only() -> None:
     d = Path(os.environ["OBSERVER_DIR"]).expanduser() / "rank_compare"
     weeks = [json.loads(p.read_text()) for p in sorted(d.glob("2026-W*.json"))]
@@ -351,4 +398,7 @@ def summary_only() -> None:
 
 
 if __name__ == "__main__":
-    summary_only() if "--summary" in sys.argv else asyncio.run(main())
+    if "--summary" in sys.argv:
+        summary_only()
+    else:
+        asyncio.run(anchor() if "--anchor" in sys.argv else main())
