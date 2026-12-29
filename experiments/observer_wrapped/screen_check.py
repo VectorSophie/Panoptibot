@@ -90,24 +90,71 @@ def pieces(root: Path):
             yield store, week, "card", j, c.get("items", []), text, d
 
 
-async def main() -> None:
+def write_page(root: Path, context_of, blocked, C, results: dict, cases: list[tuple[str, int]]) -> None:
+    # the three named cases, side by side, for a person
+    page = ["<!doctype html><meta charset=utf-8><title>Screening: three cases</title><style>body{font:14px/1.45 "
+            "system-ui;max-width:1100px;margin:2em auto;color:#222}td,th{vertical-align:top;border-top:1px solid #ddd;"
+            "padding:6px}table{border-collapse:collapse;width:100%}.x{color:#a00}</style>",
+            "<h1>Screening: the admins' three cases, then every other draft section the check flagged</h1><p>Private. Every stage of each piece, as stored in the original "
+            "drafts. Screened-out lines are mapped through the context the screen saw (red). The checks are a "
+            "local model's reading, not ground truth.</p>"]
+    for week, i in cases:
+        d = OI.load_issue(root, week)
+        s = d["text"]["sections"][i]
+        c = {x["key"]: x for x in d["candidates"]}[s["item"]]
+        sc, bl = c.get("screen") or {}, {l["id"] for l in blocked(c)}
+        ctx = context_of(C(c))
+        rows = [("Published heading and text", f"<b>{E(s['heading'])}</b><br>{E(s['body'])}"),
+                ("Screen: publishable / categories / unsafe numbers", E(f"{sc.get('publishable')} / "
+                                                                         f"{sc.get('categories')} / {sc.get('unsafe_lines')}")),
+                ("Screen: written reason", E(sc.get("reason", ""))),
+                ("Repeat screens (publishable)", E(str(c.get("screen_repeats")))),
+                ("What the screen saw (red: screened out)", "".join(
+                    f"<div class='{'x' if l['id'] in bl else ''}'>[{l['n']}] <b>{E(l['author'])}</b> {E(l['text'])}</div>"
+                    for l in ctx)),
+                ("The item's own lines (what could be quoted)", "".join(
+                    f"<div class='{'x' if l['id'] in bl else ''}'>[{l['n']}] <b>{E(l['author'])}</b> {E(l['text'])}</div>"
+                    for l in c.get("lines", []))),
+                ("Generated title / description / hook", E(" / ".join(str(x) for x in (
+                    c["values"].get("title"), c["values"].get("description"), (c.get("read") or {}).get("hook")) if x))),
+                ("Checks", E(json.dumps(results.get(("original", week, "section", i), "no screened-out lines"))))]
+        page.append(f"<h2>{week}, section {i + 1}</h2><table>" + "".join(
+            f"<tr><th style='width:22%'>{k}</th><td>{v}</td></tr>" for k, v in rows) + "</table>")
+    out = root / "rank_compare"
+    out.mkdir(mode=0o700, exist_ok=True)
+    OI._write(out / "screen_cases.html", "\n".join(page))
+
+
+class C:                           # just enough of editor.Candidate for context_of
+    def __init__(self, c):
+        self.kind, self.lines = c["kind"], c.get("lines") or []
+
+
+async def setup() -> tuple[Path, object, object]:
     root = Path(os.environ["OBSERVER_DIR"]).expanduser()
     async with await psycopg.AsyncConnection.connect(os.environ["ANALYSIS_DATABASE_URL"]) as conn:
         h = await F.load(conn, ZoneInfo(os.environ.get("SERVER_TZ", "Asia/Seoul")))
     context_of = OI.context_of(h)
 
-    class C:                       # just enough of editor.Candidate for context_of
-        def __init__(self, c):
-            self.kind, self.lines = c["kind"], c.get("lines") or []
-
     def blocked(c: dict) -> list[dict]:
         """The screened-out lines, mapped through the context the screen saw."""
-        sc = c.get("screen") or {}
-        numbers = set(sc.get("unsafe_lines") or [])
-        if not numbers:
-            return []
-        ctx = context_of(C(c))
-        return [l for l in ctx if l["n"] in numbers]
+        numbers = set((c.get("screen") or {}).get("unsafe_lines") or [])
+        return [l for l in context_of(C(c)) if l["n"] in numbers] if numbers else []
+    return root, context_of, blocked
+
+
+async def page_only() -> None:
+    """Rewrite the private page from the saved results, for every flagged draft section (no model calls)."""
+    root, context_of, blocked = await setup()
+    saved = json.loads((root / "rank_compare" / "screen_check.json").read_text())
+    results = {tuple(x[:4]): x[5] for x in saved["found"]}
+    results |= {("original", k.split(" s")[0], "section", int(k.split(" s")[1])): v for k, v in saved["cases"].items()}
+    write_page(root, context_of, blocked, C, results, CASES + [
+        (x[1], x[3]) for x in saved["found"] if x[0] == "original" and x[2] == "section" and (x[1], x[3]) not in CASES])
+
+
+async def main() -> None:
+    root, context_of, blocked = await setup()
     stats: Counter = Counter()
     todo = []
     for store, week, kind, idx, keys, text, d in pieces(root):
@@ -146,38 +193,9 @@ async def main() -> None:
             return (store, week, kind, idx), res
         results = dict(await asyncio.gather(*(one(*t) for t in todo)))
         usage = llm.usage.as_dict()
-    # the three named cases, side by side, for a person
-    page = ["<!doctype html><meta charset=utf-8><title>Screening: three cases</title><style>body{font:14px/1.45 "
-            "system-ui;max-width:1100px;margin:2em auto;color:#222}td,th{vertical-align:top;border-top:1px solid #ddd;"
-            "padding:6px}table{border-collapse:collapse;width:100%}.x{color:#a00}</style>",
-            "<h1>Screening: the three cases</h1><p>Private. Every stage of each piece, as stored in the original "
-            "drafts. Screened-out lines are mapped through the context the screen saw (red). The checks are a "
-            "local model's reading, not ground truth.</p>"]
-    for week, i in CASES:
-        d = OI.load_issue(root, week)
-        s = d["text"]["sections"][i]
-        c = {x["key"]: x for x in d["candidates"]}[s["item"]]
-        sc, bl = c.get("screen") or {}, {l["id"] for l in blocked(c)}
-        ctx = context_of(C(c))
-        rows = [("Published heading and text", f"<b>{E(s['heading'])}</b><br>{E(s['body'])}"),
-                ("Screen: publishable / categories / unsafe numbers", E(f"{sc.get('publishable')} / "
-                                                                         f"{sc.get('categories')} / {sc.get('unsafe_lines')}")),
-                ("Screen: written reason", E(sc.get("reason", ""))),
-                ("Repeat screens (publishable)", E(str(c.get("screen_repeats")))),
-                ("What the screen saw (red: screened out)", "".join(
-                    f"<div class='{'x' if l['id'] in bl else ''}'>[{l['n']}] <b>{E(l['author'])}</b> {E(l['text'])}</div>"
-                    for l in ctx)),
-                ("The item's own lines (what could be quoted)", "".join(
-                    f"<div class='{'x' if l['id'] in bl else ''}'>[{l['n']}] <b>{E(l['author'])}</b> {E(l['text'])}</div>"
-                    for l in c.get("lines", []))),
-                ("Generated title / description / hook", E(" / ".join(str(x) for x in (
-                    c["values"].get("title"), c["values"].get("description"), (c.get("read") or {}).get("hook")) if x))),
-                ("Checks", E(json.dumps(results.get(("original", week, "section", i), "no screened-out lines"))))]
-        page.append(f"<h2>{week}, section {i + 1}</h2><table>" + "".join(
-            f"<tr><th style='width:22%'>{k}</th><td>{v}</td></tr>" for k, v in rows) + "</table>")
+    write_page(root, context_of, blocked, C, results, CASES + [
+        (w, i) for st, w, kind, i, _, _ in found if st == "original" and kind == "section" and (w, i) not in CASES])
     out = root / "rank_compare"
-    out.mkdir(mode=0o700, exist_ok=True)
-    OI._write(out / "screen_cases.html", "\n".join(page))
     summary = {"stats": {" ".join(map(str, k)): v for k, v in sorted(stats.items(), key=str)},
                "found": found, "cases": {f"{w} s{i}": results.get(("original", w, "section", i)) for w, i in CASES},
                "llm": usage}
@@ -186,4 +204,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(page_only() if "--page" in sys.argv else main())
