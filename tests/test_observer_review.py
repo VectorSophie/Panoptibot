@@ -185,7 +185,7 @@ class CaptionTest(unittest.TestCase):
         ("channel_revived:9", "channel"): {"channel": "synthetic-channel", "messages": 44, "quiet_days_before": 30},
         ("night_owl", "award"): {"person": "Sam Lee", "messages_02_to_05": 61},
         ("newcomer:5", "people"): {"person": "Sam Lee"},
-        ("return:5", "people"): {"person": "Sam Lee", "days_away": 211},
+        ("return:5", "people"): {"person": "Sam Lee", "days_away": 150},
         ("surge:5", "people"): {"person": "Sam Lee", "messages": 412, "usual_weekly_median": 90, "ratio": 4.6},
         ("reacted:7", "reactions"): {"person": "Sam Lee", "reactors": 6, "channel": "c"},
         ("reaction_emoji", "reactions"): {"emoji": "x", "uses": 40, "reactions_total": 300},
@@ -217,7 +217,7 @@ class CaptionTest(unittest.TestCase):
 
     def test_a_return_is_not_a_first_message(self) -> None:
         got = self.captions()
-        self.assertEqual(got[("return:5", "people")]["text"], "First message from Sam Lee in [removed] days.")
+        self.assertEqual(got[("return:5", "people")]["text"], "First message from Sam Lee in 150 days.")
         self.assertEqual(got[("newcomer:5", "people")]["text"], "First message from Sam Lee.")
         self.assertNotIn("first", got[("surge:5", "people")]["text"].lower())
         self.assertNotIn("first", got[("pair:5:6", "pairs")]["text"].lower())

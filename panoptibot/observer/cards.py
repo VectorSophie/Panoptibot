@@ -109,7 +109,7 @@ CSS = """.card{border-top:1px solid var(--rule);padding:10px 0}.card h4{margin:2
 # Captions: a fact card's text, filled in from the fact's values. Keyed on the fact's identity (the part of its key
 # before the first colon), not its kind: one kind can hold different facts (kind "people" is a newcomer, a return
 # or a surge), and a caption written for one of them states something false about the others. The W48 draft called
-# a return after [removed] days a first message ever for exactly that reason. A fact with no caption gets no card.
+# a return after several months a first message ever for exactly that reason. A fact with no caption gets no card.
 
 
 def ordinal(n: int) -> str:

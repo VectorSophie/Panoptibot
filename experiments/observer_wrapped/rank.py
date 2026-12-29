@@ -27,11 +27,11 @@ identical every week), and per week the screened conversations the discovery ste
 with the least reaction and laughter (heuristic; judged by the same model family, so weaker evidence). Two checks
 of rejection: how many controls each rule keeps, and the listwise rule on a pool of only ordinary items.
 
-The only human judgements available are the admins' two W51 examples ([removed] years;
-[removed]). A local model finds which W51 conversations match those
-descriptions; whether each rule keeps them is reported, and is anecdotal.
+The only human judgements available are the admins' two W51 examples, described in their review. The descriptions
+are private (rank_compare/examples.json beside the results, never in the repository); a local model finds which W51
+conversations match them, and whether each rule keeps them is reported, which is anecdotal.
 
-A second run (--anchor) uses the admins' W51 games example, the one item a person called good, as a fixed reference:
+A second run (--anchor) uses the admins' first W51 example, the one item a person called good, as a fixed reference:
 every candidate any rule kept, every control, is compared with it in both orders, and counts as above the bar when
 it wins both (strict) or at least one (lenient). The reference is the same in every week.
 
@@ -97,8 +97,7 @@ MATCH = """Here is a short exchange from a group chat.
 
 Does it contain this: {description}? Answer yes only if it clearly does."""
 MATCH_SCHEMA = {"type": "object", "properties": {"yes": {"type": "boolean"}}, "required": ["yes"]}
-EXAMPLES = {"cat": "[removed]",
-            "games": "[removed] with requests to buy them games"}
+EXAMPLES = "examples.json"     # {name: description}, private, in OBSERVER_DIR/rank_compare
 
 
 def items_of(issue: dict, lab: dict[str, str]) -> list[dict]:
@@ -230,7 +229,7 @@ async def week(llm, root: Path, label: str, lab: dict[str, str], earlier: list[d
               "only_ordinary": {"pool": len(ordinary), "picked": sorted(only_ordinary[0] or [])},
               "bt": {k: v for k, v in bt.items()}, "matches": {}}
     if label == "2026-W51":
-        for name, desc in EXAMPLES.items():
+        for name, desc in json.loads((out_dir / EXAMPLES).read_text()).items():
             hits = await asyncio.gather(*(llm.json(MATCH.format(text=x["text"], description=desc), MATCH_SCHEMA,
                                                    think=False, max_tokens=20) for x in items
                                           if x["type"] == "conversation" or x["type"] == "control_real"))
@@ -353,7 +352,7 @@ async def anchor() -> None:
     d = root / "rank_compare"
     weeks = [json.loads(p.read_text()) for p in sorted(d.glob("2026-W*.json"))]
     w51 = next(w for w in weeks if w["week"] == "2026-W51")
-    ref_key = w51["matches"]["games"][0]
+    ref_key = w51["matches"]["first"][0]
     async with await psycopg.AsyncConnection.connect(os.environ["ANALYSIS_DATABASE_URL"]) as conn, \
             LLM(os.environ["LLM_ENDPOINT"], os.environ.get("LLM_MODEL", "Qwen4-35B-A3B"), concurrency=8) as llm:
         await OI.refresh_all(conn, root)

@@ -27,7 +27,7 @@ SCENARIOS = [
      "lines": [("08:10", "Juniper", "my sourdough starter died again"),
                ("08:12", "Ash", "that's the third one this month"),
                ("08:30", "Juniper", "I'm naming the next one Lazarus")],
-     "values": {"messages": 18, "people": 2, "reactors": 6, "days_away": 211},
+     "values": {"messages": 18, "people": 2, "reactors": 6, "days_away": 190},
      "said": ("Juniper", "announced the sourdough starter had died"), "first": "announced the starter had died",
      "second": "planned to name the next one Lazarus", "count": ("reactors", "people reacted to the Lazarus line")},
     {"id": "s03", "a": "Rowan", "b": "Sol",

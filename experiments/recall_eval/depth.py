@@ -1,6 +1,6 @@
 """Candidate retrieval at depth, over growing slices of the archive (bounded; prints numbers only).
 
-The admins' [removed] incident fell from the top 4 to rank 24 once stage 1 added older conversations. This asks
+The admins' missed incident fell from the top 4 to rank 24 once stage 1 added older conversations. This asks
 whether that is a retrieval problem (the right conversation is not among the candidates at all) or an ordering
 problem (it is, but too low), and how both change as the archive grows.
 
