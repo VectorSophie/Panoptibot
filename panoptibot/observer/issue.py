@@ -356,7 +356,7 @@ async def notes(conn, root: Path, label: str, data: dict, who: str) -> dict:
     issue = load_issue(root, label)
     if data.get("week") != label:
         raise ValueError(f"these notes are for {data.get('week')!r}, not {label}")
-    sections = {s["item"] for s in issue["text"]["sections"]}
+    sections = {s["item"] for s in issue["text"]["sections"]} | {k["items"][0] for k in issue.get("cards", [])}
     valid = {"sections": sections,
              "screen": {c["key"] for c in issue["candidates"] if c["why_not"].startswith("sensitive")},
              "left_out": {c["key"] for c in issue["candidates"] if not c["selected"]},

@@ -263,6 +263,9 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(issue["layout_notes"]["rule"].startswith("beats"))
                     chosen = next(c for c in issue["candidates"] if c["key"] == f"conv:{cid}")
                     self.assertEqual((chosen["selected"], chosen["reference_wins"]), (True, 1))
+                    issue = await OI.notes(conn, mini, WEEK, {"week": WEEK, "sections": {
+                        f"conv:{cid}": {"verdict": "keep"}}}, "tester")             # marks on a card are kept
+                    self.assertEqual(list(issue["review_notes"][-1]["sections"]), [f"conv:{cid}"])
 
                     # a member deletes a message the incident rests on: the section is withdrawn everywhere
                     await conn.execute("UPDATE messages SET deleted_at = now(), content = NULL, raw = NULL,"
