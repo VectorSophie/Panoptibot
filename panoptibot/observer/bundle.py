@@ -71,6 +71,7 @@ def build(root: Path) -> str:
     weeks = sorted(p.name for p in root.iterdir() if (p / "review.html").exists() and (p / "issue.json").exists())
     entries = [(f"w-{w}", f"{w}", root / w / "review.html", "Weekly Observer drafts") for w in weeks]
     variants = root / "variants"                       # read-only, for comparison with the drafts
+    entries.append(("s-formats", "Formats comparison", root / "formats_compare.html", "Weekly Observer drafts"))
     entries.append(("s-style", "Style comparison", root / "style_compare.html", "Weekly Observer drafts"))
     shown = CP.compared(root)                          # those are on the comparison page instead
     for v in sorted(p for p in variants.iterdir() if p.is_dir() and p.name not in shown) if variants.is_dir() else []:

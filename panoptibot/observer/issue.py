@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 
 from panoptibot.analysis.store import code_version
+from panoptibot.observer import cards as CD
 from panoptibot.observer import editor as ED
 from panoptibot.observer import facts as F
 from panoptibot.observer import lore as L
@@ -141,9 +142,12 @@ async def visible(conn: psycopg.AsyncConnection, ids: list[int]) -> set[int]:
 
 async def refresh(conn: psycopg.AsyncConnection, root: Path, issue: dict) -> dict:
     """Privacy check, then save and render. A section or candidate whose evidence left the views is withdrawn."""
-    ids = sorted({i for c in issue["candidates"] for i in c["messages"] + [l["id"] for l in c["lines"]]})
+    ids = sorted({i for c in issue["candidates"] for i in c["messages"] + [l["id"] for l in c["lines"]]}
+                 | {l["id"] for card in issue.get("cards", []) for l in card.get("lines", [])})
     seen = await visible(conn, ids)
     gone = set(ids) - seen
+    for card in issue.get("cards", []):          # card layouts (experiments): a line whose message left goes too
+        card["lines"] = [l for l in card.get("lines", []) if l["id"] in seen]
     if gone:
         withdrawn = {c["key"] for c in issue["candidates"] if gone & set(c["messages"] + [l["id"] for l in c["lines"]])}
         for c in issue["candidates"]:
@@ -153,11 +157,15 @@ async def refresh(conn: psycopg.AsyncConnection, root: Path, issue: dict) -> dic
                 c["selected"], c["why_not"] = False, "evidence withdrawn (deleted, opted out or out of scope)"
                 c["values"] = {k: v for k, v in c["values"].items() if k not in ("title", "description")}
                 c["read"] = None
+                c.pop("discovery", None)             # experiments' generated observation about it
                 if c["screen"]:
                     c["screen"]["reason"] = ""
         for s in issue["text"]["sections"]:     # a paragraph may draw on several items (style variants)
             if withdrawn & set(s.get("items") or [s["item"]]):
                 s.update(heading="", body="", ok=False, withdrawn=True)
+        for card in issue.get("cards", []):
+            if withdrawn & set(card.get("items", [])):
+                card.update(title="", text="", lines=[], ok=False, withdrawn=True)
         issue["selected"] = [x for x in issue["selected"] if x["key"] not in withdrawn]
         for n in issue.get("review_notes", []):        # a note may describe the withdrawn material
             for part in ("sections", "screen", "left_out"):
@@ -181,7 +189,9 @@ async def refresh(conn: psycopg.AsyncConnection, root: Path, issue: dict) -> dic
     png = {p.name: p.read_bytes() for p in d.glob("*.png")}
     frozen = f"{root.parent.name[:-1]} {root.name}" if root.parent.name in ("baselines", "variants") else ""
     _write(d / "review.html", RD.review_html(issue, png, frozen))
-    _write(d / "discord.md", "\n\n---\n\n".join(RD.discord_messages(issue)))
+    msgs = (CD.discord_messages(issue["text"].get("headline", ""), issue["cards"]) if "cards" in issue
+            else RD.discord_messages(issue))
+    _write(d / "discord.md", "\n\n---\n\n".join(msgs))
     write_index(root)
     return issue
 

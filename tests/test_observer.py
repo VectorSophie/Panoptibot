@@ -220,12 +220,30 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                         {"item": "ledger", "items": ["ledger", f"conv:{cid}"], "heading": "", "body": "a synthetic saga",
                          "ok": True, "problems": []}]}
                     await OI.refresh(conn, root / "variants" / "style-x", styled)
+                    # a card layout (experiments): an exchange card on the incident, and a fact card citing one line
+                    carded = OI.load_issue(base, WEEK)
+                    inc = next(c for c in carded["candidates"] if c["key"] == f"conv:{cid}")
+                    carded["candidates"][carded["candidates"].index(inc)]["discovery"] = {"observation": "synthetic"}
+                    carded["cards"] = [
+                        {"type": "exchange", "items": [f"conv:{cid}"], "title": "", "text": "a synthetic setup",
+                         "generated": True, "ok": True, "chart": "", "problems": [],
+                         "lines": [{"id": focal[3], "author": "a", "label": "a", "text": "synthetic"}]},
+                        {"type": "statistic", "items": ["ledger"], "title": "", "text": "a caption", "generated": False,
+                         "ok": True, "chart": "", "problems": [],
+                         "lines": [{"id": focal[3], "author": "a", "label": "a", "text": "synthetic"}]}]
+                    await OI.refresh(conn, root / "variants" / "cards-x", carded)
 
                     # a member deletes a message the incident rests on: the section is withdrawn everywhere
                     await conn.execute("UPDATE messages SET deleted_at = now(), content = NULL, raw = NULL,"
                                        " content_state = 'deleted' WHERE id = %s", (focal[3],))
-                    self.assertEqual(await OI.refresh_all(conn, root), 3)   # the drafts, the baseline, the variant
+                    self.assertEqual(await OI.refresh_all(conn, root), 4)   # the drafts, the baseline, the variants
                     self.assertTrue(OI.load_issue(root / "variants" / "style-x", WEEK)["text"]["sections"][0]["withdrawn"])
+                    after = OI.load_issue(root / "variants" / "cards-x", WEEK)
+                    self.assertTrue(after["cards"][0]["withdrawn"])            # its item was withdrawn
+                    self.assertEqual(after["cards"][1]["lines"], [])           # the line went, the caption stays
+                    self.assertEqual(after["cards"][1]["text"], "a caption")
+                    self.assertNotIn("discovery", next(c for c in after["candidates"] if c["key"] == f"conv:{cid}"))
+                    self.assertNotIn("synthetic setup", (root / "variants" / "cards-x" / WEEK / "discord.md").read_text())
                     self.assertNotIn("a synthetic saga", (base / WEEK / "issue.json").read_text())
                     self.assertIn("Frozen copy", (base / WEEK / "review.html").read_text())
                     self.assertNotIn("<script>", (base / WEEK / "review.html").read_text())

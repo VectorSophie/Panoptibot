@@ -130,3 +130,25 @@ class BundleTest(unittest.TestCase):
         self.assertIn('id="s-style"', whole)
         self.assertNotIn("v-style-a-", whole)                  # shown on the comparison page instead
         self.assertIn("v-other-2026-W10", whole)
+
+
+class CardsTest(unittest.TestCase):
+    def test_labels_are_short_only_when_unambiguous(self) -> None:
+        from panoptibot.observer import cards as CD
+        lab = CD.labels(["Sam Lee", "sam_k", "Rowan T", "Al B", "★Mina★"])
+        self.assertEqual(lab["Sam Lee"], "Sam Lee")          # two names start with sam
+        self.assertEqual(lab["sam_k"], "sam_k")
+        self.assertEqual(lab["Rowan T"], "Rowan")
+        self.assertEqual(lab["Al B"], "Al B")                # too short to stand alone
+        self.assertEqual(lab["★Mina★"], "Mina")
+
+    def test_discord_messages_keep_cards_whole_and_skip_failed(self) -> None:
+        from panoptibot.observer import cards as CD
+        line = {"id": 1, "author": "Rowan T", "label": "Rowan", "text": "synthetic " * 20}
+        cards = [{"type": "exchange", "text": "", "lines": [line] * 6, "ok": True, "generated": False}] * 3
+        cards.append({"type": "observation", "text": "failed one", "lines": [], "ok": False, "generated": True})
+        msgs = CD.discord_messages("h", cards)
+        self.assertTrue(all(len(m) <= 2000 for m in msgs) and len(msgs) >= 2)
+        self.assertTrue(all("> **Rowan:**" in m for m in msgs[1:]))
+        self.assertNotIn("failed one", "".join(msgs))
+        self.assertEqual(CD.generated_words(cards), 0)

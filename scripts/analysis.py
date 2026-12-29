@@ -410,6 +410,8 @@ async def observer(url: str, args) -> dict:
                 from panoptibot.observer import compare as CP
                 if page := CP.html(root):
                     OI._write(root / "style_compare.html", page)
+                if page := CP.formats_html(root):
+                    OI._write(root / "formats_compare.html", page)
                 OI._write(root / "review-bundle.html", BD.build(root))
                 return {"path": str(root / "review-bundle.html"), "bytes": (root / "review-bundle.html").stat().st_size}
             if args.action == "snapshot":
