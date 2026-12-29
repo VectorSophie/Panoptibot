@@ -97,29 +97,36 @@ async def make_events() -> None:
     print("event queries", len(items), "leaky", sum(x["leak"] for x in items))
 
 
-async def score() -> None:
+async def query_sets(conn) -> tuple[dict, list[tuple[str, str, set[int], str]]]:
+    """(message -> active conversation, [(set, query, wanted conversations, asked date)]): the admins' real
+    queries, a seeded stratified subset of the synthetic benchmark, and the event-level queries without leaks."""
     rng = random.Random(SEED)
-    sets: list[tuple[str, str, set[int], str]] = []          # (set, query, wanted conversations, asked date)
+    sets: list[tuple[str, str, set[int], str]] = []
+    conv_of = dict(await (await conn.execute(
+        "SELECT a.message_id, a.conversation_id FROM analysis.assignments a"
+        " JOIN analysis.conversations c ON c.id = a.conversation_id AND c.status = 'active'")).fetchall())
+    for r in json.loads(private("real_queries.json").read_text()):
+        sets.append(("real", r["query"], {conv_of[m] for m in wanted_ids(r["wanted"]) if m in conv_of}, r["asked"]))
+    bench = json.loads(private("queries.json").read_text())
+    by_kind = defaultdict(list)
+    for it in bench["items"]:
+        for kind, q in it["queries"].items():
+            if not (kind == "gist" and it["gist_leaks"]):
+                by_kind[kind].append((q, it["conversation"]))
+    for kind, qs in sorted(by_kind.items()):
+        for q, c in rng.sample(qs, min(PER_KIND, len(qs))):
+            sets.append((kind, q, {c}, bench["made"][:10]))
+    if private("events.json").exists():
+        for it in json.loads(private("events.json").read_text())["items"]:
+            if not it["leak"]:
+                sets.append(("event", it["query"], {it["conversation"]}, ""))
+    return conv_of, sets
+
+
+async def score() -> None:
     async with await psycopg.AsyncConnection.connect(os.environ["ANALYSIS_DATABASE_URL"]) as conn, \
             LLM(os.environ["LLM_ENDPOINT"], os.environ.get("LLM_MODEL", "Qwen4-35B-A3B"), concurrency=8) as llm:
-        conv_of = dict(await (await conn.execute(
-            "SELECT a.message_id, a.conversation_id FROM analysis.assignments a"
-            " JOIN analysis.conversations c ON c.id = a.conversation_id AND c.status = 'active'")).fetchall())
-        for r in json.loads(private("real_queries.json").read_text()):
-            sets.append(("real", r["query"], {conv_of[m] for m in wanted_ids(r["wanted"]) if m in conv_of}, r["asked"]))
-        bench = json.loads(private("queries.json").read_text())
-        by_kind = defaultdict(list)
-        for it in bench["items"]:
-            for kind, q in it["queries"].items():
-                if not (kind == "gist" and it["gist_leaks"]):
-                    by_kind[kind].append((q, it["conversation"]))
-        for kind, qs in sorted(by_kind.items()):
-            for q, c in rng.sample(qs, min(PER_KIND, len(qs))):
-                sets.append((kind, q, {c}, bench["made"][:10]))
-        if private("events.json").exists():
-            for it in json.loads(private("events.json").read_text())["items"]:
-                if not it["leak"]:
-                    sets.append(("event", it["query"], {it["conversation"]}, ""))
+        conv_of, sets = await query_sets(conn)
         titles = dict(await (await conn.execute(
             "SELECT id, CASE WHEN text_stale THEN NULL ELSE title END FROM analysis.conversations")).fetchall())
 
