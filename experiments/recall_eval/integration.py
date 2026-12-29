@@ -48,8 +48,8 @@ def running() -> list[str]:
 
 async def candidates(conn, q: str) -> list[dict]:
     vec = await retried(R.embed_query, os.environ.get("EMBED_LOCAL_URL", "http://127.0.0.1:8460"), TOKEN, q)
-    hits = await asyncio.to_thread(R.search, os.environ["QDRANT_URL"], os.environ.get("QDRANT_API_KEY", ""), vec,
-                                   None, None, None)
+    hits = await retried(R.search, os.environ["QDRANT_URL"], os.environ.get("QDRANT_API_KEY", ""), vec,
+                         None, None, None)        # the tailnet drops a connection now and then
     return await R.group(conn, hits, "conversation")
 
 

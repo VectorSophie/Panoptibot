@@ -252,7 +252,7 @@ async def narrow(conn: psycopg.AsyncConnection, groups: list[dict], h: Hints) ->
             and (h.before is None or info[g["conversation"]][1] < h.before + timedelta(days=1))]
 
 
-RERANK_CANDIDATES = 20
+RERANK_CANDIDATES = 30
 
 
 async def rerank(url: str, token: str, query: str, groups: list[dict], timeout: float) -> tuple[list[dict], str]:

@@ -19,7 +19,7 @@ import psycopg
 
 from panoptibot.analysis.llm import LLM
 
-CANDIDATES = 20
+CANDIDATES = 30               # stage 1 pushed the admins' missed incident to rank 24
 AROUND = 4
 TEXT_MAX = 200
 CONCURRENCY = 4              # per request; at most 2 requests at once stays under llama-swap's 10 per model
