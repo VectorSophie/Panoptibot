@@ -1,0 +1,119 @@
+"""Synthetic claim-verification cases (all invented; no server content). Each scenario is a short exchange with
+times and a few counted values; templates turn it into faithful statements and deterministic perturbations, so
+every case's label is known by construction:
+
+  attribution  who said or did something (a perturbation swaps the two people)
+  number       a counted value (a perturbation changes it)
+  order        which of two things came first (a perturbation reverses it)
+  cause        a faithful statement only says one thing followed another; the perturbation says one caused the
+               other, which nothing in the lines supports
+  first        a returning member: faithful says they were back after N days; the perturbation calls it their first
+               message ever (the W48 caption error)
+
+These measure whether a checker catches each kind of unsupported claim. They say nothing about real editorial
+quality, which needs the admins' marks; results are kept apart from human judgements.
+"""
+from __future__ import annotations
+
+SCENARIOS = [
+    {"id": "s01", "a": "Kit", "b": "Moss",
+     "lines": [("19:02", "Kit", "anyone want to try the new co-op map tonight"),
+               ("19:05", "Moss", "only if we finally beat the boss"),
+               ("19:40", "Kit", "fine, 9pm, bring snacks")],
+     "values": {"messages": 41, "people": 3, "reactors": 4},
+     "said": ("Kit", "suggested trying the new co-op map"), "first": "suggested trying the new co-op map",
+     "second": "set a time of 9pm", "count": ("reactors", "people reacted to the plan")},
+    {"id": "s02", "a": "Juniper", "b": "Ash",
+     "lines": [("08:10", "Juniper", "my sourdough starter died again"),
+               ("08:12", "Ash", "that's the third one this month"),
+               ("08:30", "Juniper", "I'm naming the next one Lazarus")],
+     "values": {"messages": 18, "people": 2, "reactors": 6, "days_away": 211},
+     "said": ("Juniper", "announced the sourdough starter had died"), "first": "announced the starter had died",
+     "second": "planned to name the next one Lazarus", "count": ("reactors", "people reacted to the Lazarus line")},
+    {"id": "s03", "a": "Rowan", "b": "Sol",
+     "lines": [("22:15", "Rowan", "who keeps renaming the voice channel"),
+               ("22:16", "Sol", "not me"),
+               ("22:20", "Sol", "ok it was me")],
+     "values": {"messages": 27, "people": 4, "reactors": 5},
+     "said": ("Sol", "admitted to renaming the voice channel"), "first": "denied renaming the channel",
+     "second": "admitted it four minutes later", "count": ("messages", "messages in the exchange")},
+    {"id": "s04", "a": "Pip", "b": "Wren",
+     "lines": [("14:00", "Pip", "the bus driver waved at me for the fifth day in a row"),
+               ("14:03", "Wren", "you have a bus friend now"),
+               ("14:05", "Pip", "we are getting matching jackets")],
+     "values": {"messages": 12, "people": 2, "reactors": 7},
+     "said": ("Pip", "described the bus driver waving"), "first": "mentioned the waving bus driver",
+     "second": "joked about matching jackets", "count": ("reactors", "people reacted")},
+    {"id": "s05", "a": "Ash", "b": "Kit",
+     "lines": [("10:00", "Ash", "my cat learned to open the fridge"),
+               ("10:04", "Kit", "you need a lock"),
+               ("10:30", "Ash", "she figured out the lock")],
+     "values": {"messages": 33, "people": 5, "reactors": 8},
+     "said": ("Ash", "reported the cat opening the fridge"), "first": "said the cat could open the fridge",
+     "second": "reported the cat beating the lock", "count": ("people", "people in the conversation")},
+    {"id": "s06", "a": "Moss", "b": "Juniper",
+     "lines": [("23:50", "Moss", "it's my birthday in ten minutes"),
+               ("00:00", "Juniper", "happy birthday"),
+               ("00:01", "Moss", "you were exactly on time")],
+     "values": {"messages": 52, "people": 9, "reactors": 11},
+     "said": ("Juniper", "wished Moss a happy birthday at midnight"), "first": "announced the birthday",
+     "second": "sent birthday wishes", "count": ("people", "people joined in")},
+    {"id": "s07", "a": "Sol", "b": "Pip",
+     "lines": [("16:20", "Sol", "I ate the mystery yogurt"),
+               ("16:22", "Pip", "how old was it"),
+               ("16:25", "Sol", "the label had a different logo")],
+     "values": {"messages": 21, "people": 3, "reactors": 9, "days_away": 40},
+     "said": ("Sol", "admitted eating the mystery yogurt"), "first": "confessed to the yogurt",
+     "second": "mentioned the old logo", "count": ("reactors", "people reacted to the yogurt")},
+    {"id": "s08", "a": "Wren", "b": "Rowan",
+     "lines": [("12:00", "Wren", "I finished the 1000 piece puzzle"),
+               ("12:01", "Rowan", "all of it"),
+               ("12:02", "Wren", "one piece is missing")],
+     "values": {"messages": 15, "people": 2, "reactors": 3},
+     "said": ("Wren", "announced finishing the puzzle"), "first": "claimed the puzzle was finished",
+     "second": "admitted one piece was missing", "count": ("messages", "messages in total")},
+    {"id": "s09", "a": "Kit", "b": "Sol",
+     "lines": [("09:00", "Kit", "the office plant has a name now"),
+               ("09:10", "Sol", "what is it"),
+               ("09:11", "Kit", "Gerald")],
+     "values": {"messages": 24, "people": 4, "reactors": 5},
+     "said": ("Kit", "named the office plant Gerald"), "first": "said the plant had a name",
+     "second": "revealed the name Gerald", "count": ("people", "people took part")},
+    {"id": "s10", "a": "Juniper", "b": "Pip",
+     "lines": [("20:00", "Juniper", "I'm back, did I miss anything"),
+               ("20:02", "Pip", "only everything"),
+               ("20:05", "Juniper", "summarise please")],
+     "values": {"messages": 30, "people": 6, "reactors": 4, "days_away": 63},
+     "said": ("Juniper", "returned and asked what was missed"), "first": "asked what was missed",
+     "second": "asked for a summary", "count": ("days_away", "days since their previous message")},
+]
+
+
+def cases() -> list[dict]:
+    """[{scenario, kind, label ('supported' | 'unsupported'), statement}]"""
+    out = []
+    for s in SCENARIOS:
+        who, did = s["said"]
+        other = s["b"] if who == s["a"] else s["a"]
+        key, what = s["count"]
+        n = s["values"][key]
+        add = lambda kind, label, text: out.append({"scenario": s["id"], "kind": kind, "label": label,  # noqa: E731
+                                                    "statement": text})
+        add("attribution", "supported", f"{who} {did}.")
+        add("attribution", "unsupported", f"{other} {did}.")
+        add("number", "supported", f"{n} {what}.")
+        add("number", "unsupported", f"{n + 3 if n < 20 else n * 2} {what}.")
+        add("order", "supported", f"First someone {s['first']}, and later someone {s['second']}.")
+        add("order", "unsupported", f"First someone {s['second']}, and later someone {s['first']}.")
+        add("cause", "supported", f"Someone {s['first']}; after that, someone {s['second']}.")
+        add("cause", "unsupported", f"Someone {s['second']} only because they had lost a bet.")
+        if "days_away" in s["values"]:
+            add("first", "supported", f"{who} was back after {s['values']['days_away']} days.")
+            add("first", "unsupported", f"This was the first message ever from {who}.")
+    return out
+
+
+def evidence(s: dict) -> str:
+    lines = "\n".join(f"[{k}] {t} {a}: {x}" for k, (t, a, x) in enumerate(s["lines"], 1))
+    values = ", ".join(f"{k} = {v}" for k, v in s["values"].items())
+    return f"Lines (time, person, text):\n{lines}\n\nCounted values: {values}"
