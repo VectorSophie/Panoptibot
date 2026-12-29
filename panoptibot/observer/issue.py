@@ -76,8 +76,10 @@ def context_of(h: F.History):
 async def build(conn: psycopg.AsyncConnection, model, label: str, tz: ZoneInfo, root: Path) -> dict:
     t0 = time.monotonic()
     timings = {}
-    h = await F.load(conn, tz)
     wk = F.week(label, tz)
+    if wk.end > datetime.now(UTC):      # the original W52 was built six hours early and missed 631 messages
+        raise ValueError(f"{label} has not ended yet ({wk.end:%Y-%m-%d %H:%M %Z})")
+    h = await F.load(conn, tz)
     week_start = lambda at: (at.astimezone(tz) - timedelta(days=at.astimezone(tz).weekday())).date()
     names = frozenset(p.lower() for n in h.names.values() for p in n.split() if len(p) >= 3)
     counts = L.count(((m.id, m.author, m.at, m.text) for m in h.msgs), week_start, names)

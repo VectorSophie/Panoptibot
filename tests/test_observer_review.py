@@ -152,3 +152,14 @@ class CardsTest(unittest.TestCase):
         self.assertTrue(all("> **Rowan:**" in m for m in msgs[1:]))
         self.assertNotIn("failed one", "".join(msgs))
         self.assertEqual(CD.generated_words(cards), 0)
+
+
+class BuildGuardTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_week_that_has_not_ended_is_refused(self) -> None:
+        from datetime import UTC, datetime, timedelta
+        from pathlib import Path
+        from zoneinfo import ZoneInfo
+        from panoptibot.observer import issue as OI
+        label = (datetime.now(UTC) + timedelta(days=3)).strftime("%G-W%V")
+        with self.assertRaises(ValueError):
+            await OI.build(None, None, label, ZoneInfo("Asia/Seoul"), Path("/nonexistent"))
