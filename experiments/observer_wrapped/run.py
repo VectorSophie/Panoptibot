@@ -293,7 +293,11 @@ def facts_pool(issue: dict, lab: dict[str, str]) -> list[tuple[dict, dict]]:
             continue
         if c["kind"] not in OI.LEDGER_KEYS and c.get("interest", 0) < ED.FLOOR:
             continue
-        if (k := fact_card(c, lab)) is not None:
+        try:
+            k = fact_card(c, lab)
+        except KeyError:            # a fact of this kind with other fields (older builds): no caption for it
+            k = None
+        if k is not None:
             out.append((c, k))
     return out
 
@@ -354,7 +358,7 @@ async def approach(name: str, llm, issue: dict, lab, names) -> tuple[str, list[d
                     cards.append(found_card(c, lab))
                 else:
                     notes["dropped_no_observation"] = notes.get("dropped_no_observation", 0) + 1
-            elif c["kind"] != "clock" and (k := fact_card(c, lab)):
+            elif c["kind"] != "clock" and (k := next((k for x, k in facts_pool(issue, lab) if x is c), None)):
                 cards.append(k)
         return "", sorted(cards, key=lambda k: k["type"] != "chart"), notes
     finds, facts = ranked_finds(issue), facts_pool(issue, lab)
