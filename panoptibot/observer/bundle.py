@@ -78,6 +78,10 @@ def build(root: Path) -> str:
     for v in sorted(p for p in variants.iterdir() if p.is_dir() and p.name not in shown) if variants.is_dir() else []:
         entries += [(f"v-{v.name}-{w.name}", f"{v.name} {w.name}", w / "review.html", "Variants (read-only)")
                     for w in sorted(v.iterdir()) if (w / "review.html").exists()]
+    baselines = root / "baselines"                     # earlier drafts, read-only (the first drafts are in the comparisons)
+    for b in sorted(p for p in baselines.iterdir() if p.is_dir() and p.name != CP.ORIGINAL) if baselines.is_dir() else []:
+        entries += [(f"b-{b.name}-{w.name}", f"{b.name} {w.name}", w / "review.html", "Earlier drafts (read-only)")
+                    for w in sorted(b.iterdir()) if (w / "review.html").exists()]
     entries += [(f"r-{n}", label, root / f"{n}.html", "Reports") for n, label in
                 (("lore", "Lore Evolution"), ("chronicle", "Chronicle"), ("atlas", "Culture Atlas"))]
     entries += [("a-audit", "Audit probe cases", root.parent / "audit_probe" / "cases.html", "Audit"),
