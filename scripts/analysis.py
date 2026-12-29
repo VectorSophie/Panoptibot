@@ -639,7 +639,14 @@ def main() -> None:
 
         if not env("EMBED_TOKEN"):
             sys.exit("EMBED_TOKEN is not set")
-        serve(env("EMBED_BIND", "127.0.0.1"), int(env("EMBED_PORT", "8460")), env("EMBED_TOKEN"))
+        rerank_env = None
+        if env("RERANK_SERVE") == "1" and env("LLM_ENDPOINT") and env("ANALYSIS_DATABASE_URL"):
+            endpoint = env("LLM_ENDPOINT")
+            rerank_env = {"endpoint": endpoint, "model": env("RERANK_MODEL", env("LLM_MODEL", "Qwen4-35B-A3B")),
+                          "swap_url": env("RERANK_SWAP_URL", endpoint.rsplit("/v1", 1)[0]),
+                          "db_url": env("ANALYSIS_DATABASE_URL"), "budget": float(env("RERANK_BUDGET", "20"))}
+        serve(env("EMBED_BIND", "127.0.0.1"), int(env("EMBED_PORT", "8460")), env("EMBED_TOKEN"),
+              rerank_env=rerank_env)
         return
     url = env("ANALYSIS_DATABASE_URL")
     if not url:

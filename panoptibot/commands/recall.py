@@ -74,9 +74,16 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
             async with services.db.connection() as conn:
                 members = [n for (n,) in await (await conn.execute("SELECT display_name FROM v_members")).fetchall()]
                 hint = R.hints(query, members, datetime.now(ZoneInfo(settings.server_tz)))
+                reranker, outcome = None, []
+                if settings.recall_rerank:
+                    async def reranker(groups):
+                        out, how = await R.rerank(settings.embed_url, settings.embed_token, query, groups,
+                                                  settings.recall_rerank_timeout)
+                        outcome.append(how)
+                        return out, how
                 cards = await R.recall(conn, vector, settings.qdrant_url, settings.qdrant_api_key,
                                        granularity.value if granularity else "conversation",
-                                       channel.id if channel else None, start, end, hint or None)
+                                       channel.id if channel else None, start, end, hint or None, reranker)
                 analysed, total = await R.coverage(conn)
         except R.Unavailable as exc:
             await interaction.followup.send(f"Recall is not available: {exc}.", ephemeral=True)
@@ -89,6 +96,8 @@ def register(tree: app_commands.CommandTree[discord.Client], services: ServiceCo
         note = f"Covers {analysed} of {total} channels and threads so far."
         if hint and hint.applied:
             note += f" Narrowed by your wording to: {hint.describe()}."
+        if outcome:
+            note += f" Experimental reranking: {outcome[0]}."
         if not cards:
             await interaction.followup.send(f"Nothing found. {note}", ephemeral=True)
             return

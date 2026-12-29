@@ -25,6 +25,8 @@ class Settings:
     command_rate_limit_window: int
     embed_url: str = ""      # /recall: the GPU host's query embedding endpoint (spec 2, section 8)
     embed_token: str = ""
+    recall_rerank: bool = False   # experimental contextual reranking through the embedding service; off by default
+    recall_rerank_timeout: float = 25.0
 
 
 def _required(name: str) -> str:
@@ -54,6 +56,8 @@ def load_settings(*, require_discord: bool = True) -> Settings:
         command_rate_limit_count=int(os.getenv("COMMAND_RATE_LIMIT_COUNT", "4")),
         command_rate_limit_window=int(os.getenv("COMMAND_RATE_LIMIT_WINDOW", "60")),
         embed_url=os.getenv("EMBED_URL", ""),
+        recall_rerank=os.getenv("RECALL_RERANK", "") == "1",
+        recall_rerank_timeout=float(os.getenv("RECALL_RERANK_TIMEOUT", "25")),
         embed_token=os.getenv("EMBED_TOKEN", ""),
     )
     (settings.logs_dir / "errors").mkdir(parents=True, exist_ok=True)

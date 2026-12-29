@@ -52,10 +52,12 @@ class Embedder:
 QUERY_TASK = "Given a question about a group chat's history, retrieve messages that discuss it"
 
 
-def serve(host: str, port: int, token: str, idle_seconds: float = 1200, threads: int = 16) -> None:
+def serve(host: str, port: int, token: str, idle_seconds: float = 1200, threads: int = 16,
+          rerank_env: dict | None = None) -> None:
     """The /recall query endpoint: POST /embed {"query": ...} with "Authorization: Bearer <token>" returns
     {"vector": [...], "model": ...}. The model loads on the first request and unloads after `idle_seconds`.
-    Queries are never logged."""
+    Queries are never logged. With `rerank_env`, POST /rerank serves the experimental contextual reranking
+    (analysis/rerank.py), at most two requests at once."""
     import gc
     import hmac
     import json
@@ -67,6 +69,7 @@ def serve(host: str, port: int, token: str, idle_seconds: float = 1200, threads:
 
     torch.set_num_threads(threads)
     lock = threading.Lock()
+    rerank_slots = threading.BoundedSemaphore(2)
     state: dict = {"embedder": None, "used": 0.0}
 
     def unload_when_idle() -> None:
@@ -90,6 +93,13 @@ def serve(host: str, port: int, token: str, idle_seconds: float = 1200, threads:
         def do_POST(self) -> None:  # noqa: N802
             if not hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {token}"):
                 return self._reply(401, {"error": "unauthorized"})
+            if self.path == "/rerank" and rerank_env:
+                from panoptibot.analysis import rerank
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                except ValueError:
+                    return self._reply(400, {"error": "expected JSON"})
+                return self._reply(*rerank.handle(body, rerank_env, rerank_slots))
             if self.path != "/embed":
                 return self._reply(404, {"error": "not found"})
             try:

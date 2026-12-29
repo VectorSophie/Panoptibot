@@ -252,9 +252,34 @@ async def narrow(conn: psycopg.AsyncConnection, groups: list[dict], h: Hints) ->
             and (h.before is None or info[g["conversation"]][1] < h.before + timedelta(days=1))]
 
 
+RERANK_CANDIDATES = 20
+
+
+async def rerank(url: str, token: str, query: str, groups: list[dict], timeout: float) -> tuple[list[dict], str]:
+    """Experimental contextual reranking (analysis/rerank.py on the GPU host) of the top candidates, stable among
+    equal marks. Returns (groups, outcome): on any failure (model not loaded, busy, timeout, unreachable) the groups
+    come back in their own order, so /recall never depends on it."""
+    head = groups[:RERANK_CANDIDATES]
+    body = {"query": query, "candidates": [{"conversation": g["conversation"], "hits": g["hits"][:2]} for g in head]}
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as s:
+            async with s.post(f"{url.rstrip('/')}/rerank", json=body,
+                              headers={"Authorization": f"Bearer {token}"}) as r:
+                if r.status != 200:
+                    return groups, f"fallback ({r.status})"
+                marks = (await r.json())["marks"]
+    except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, ValueError):
+        return groups, "fallback (unreachable or timed out)"
+    if len(marks) != len(head):
+        return groups, "fallback (bad reply)"
+    order = sorted(range(len(head)), key=lambda k: (-int(marks[k]), k))
+    return [head[k] for k in order] + groups[len(head):], "reranked"
+
+
 async def recall(conn: psycopg.AsyncConnection, vector: list[float], qurl: str, qkey: str, granularity: str,
                  channel: int | None, since: datetime | None, until: datetime | None,
-                 hint: Hints | None = None) -> list[Card]:
+                 hint: Hints | None = None, reranker=None) -> list[Card]:
+    """`reranker`, when given, is an async function of the groups returning (groups, outcome) (see `rerank`)."""
     containers = await containers_of(conn, channel) if channel else None
     hits = await asyncio.to_thread(search, qurl, qkey, vector, containers, since, until)
     groups = await group(conn, hits, granularity)
@@ -262,6 +287,8 @@ async def recall(conn: psycopg.AsyncConnection, vector: list[float], qurl: str, 
         narrowed = await narrow(conn, groups, hint)
         hint.applied = bool(narrowed)
         groups = narrowed or groups
+    if reranker and groups:
+        groups, _ = await reranker(groups)
     cards = []
     for g in groups:
         c = await card(conn, g)

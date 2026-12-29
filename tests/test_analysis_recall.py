@@ -97,3 +97,57 @@ class RecallDbTest(PipelineFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RerankClientTest(unittest.IsolatedAsyncioTestCase):
+    """The bot's side of the experimental reranking: it reorders on a good reply and keeps its own order otherwise."""
+    async def asyncSetUp(self) -> None:
+        from aiohttp import web
+        self.reply: tuple = (200, {"marks": [0, 3, 1]})
+        self.delay = 0.0
+
+        async def handler(request):
+            self.body = await request.json()
+            await asyncio.sleep(self.delay)
+            status, body = self.reply
+            return web.json_response(body, status=status)
+        app = web.Application()
+        app.router.add_post("/rerank", handler)
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, "127.0.0.1", 0)
+        await site.start()
+        self.url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+        self.groups = [{"conversation": c, "hits": [c * 10, c * 10 + 1, c * 10 + 2]} for c in (1, 2, 3, 4)]
+
+    async def asyncTearDown(self) -> None:
+        await self.runner.cleanup()
+
+    async def test_reorders_the_head_and_keeps_the_tail(self) -> None:
+        with mock.patch.object(R, "RERANK_CANDIDATES", 3):
+            out, how = await R.rerank(self.url, "t", "q", self.groups, 5)
+        self.assertEqual(([g["conversation"] for g in out], how), ([2, 3, 1, 4], "reranked"))
+        self.assertEqual(self.body["candidates"][0], {"conversation": 1, "hits": [10, 11]})   # ids only
+
+    async def test_falls_back_when_not_loaded_busy_slow_or_malformed(self) -> None:
+        for reply, delay in (((503, {"error": "model not loaded"}), 0), ((200, {"marks": [1]}), 0),
+                             ((200, {"marks": [0, 3, 1, 2]}), 1.0)):
+            self.reply, self.delay = reply, delay
+            out, how = await R.rerank(self.url, "t", "q", self.groups, 0.3)
+            self.assertEqual([g["conversation"] for g in out], [1, 2, 3, 4])
+            self.assertTrue(how.startswith("fallback"))
+        out, how = await R.rerank("http://127.0.0.1:9", "t", "q", self.groups, 0.3)   # nothing listening
+        self.assertTrue(how.startswith("fallback") and out == self.groups)
+
+
+class RerankServiceTest(unittest.TestCase):
+    def test_never_loads_a_model_and_sheds_load(self) -> None:
+        import threading
+        from panoptibot.analysis import rerank as RK
+        env = {"swap_url": "http://127.0.0.1:9", "model": "m", "endpoint": "", "db_url": "", "budget": 1}
+        self.assertEqual(RK.handle({"query": "q", "candidates": []}, env, threading.BoundedSemaphore(1))[0], 503)
+        with mock.patch.object(RK, "model_ready", return_value=True):
+            busy = threading.BoundedSemaphore(1)
+            busy.acquire()
+            self.assertEqual(RK.handle({"query": "q", "candidates": []}, env, busy), (503, {"error": "busy"}))
+            self.assertEqual(RK.handle({"candidates": []}, env, threading.BoundedSemaphore(1))[0], 400)
