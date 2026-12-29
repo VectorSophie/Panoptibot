@@ -430,7 +430,7 @@ async def observer(url: str, args) -> dict:
             if args.action == "build":      # several weeks: oldest first, so each sees the issues before it
                 store = root / "variants" / args.variant if args.variant else root   # a variant never touches drafts
                 for week in sorted(args.week):
-                    issue = await OI.build(conn, llm, week, tz, store)
+                    issue = await OI.build(conn, llm, week, tz, store, args.layout)
             elif args.action == "drop":
                 issue = await OI.drop(conn, root, args.week[0], args.item, args.note)
             elif args.action == "regenerate":
@@ -448,6 +448,9 @@ async def observer(url: str, args) -> dict:
         if not loaded_before and llm.usage.calls:
             unload(model_name)
     secs = issue["text"]["sections"]
+    if "cards" in issue:
+        return {"week": issue["week"], "status": issue["status"], **issue["summary"], **issue.get("layout_notes", {}),
+                "llm_calls": llm.usage.calls, "path": str(root / issue["week"] / "review.html")}
     return {"week": issue["week"], "status": issue["status"], **issue["summary"], "sections": len(secs),
             "sections_ok": sum(1 for s in secs if s.get("ok") and not s.get("dropped")),
             "sections_failed": sum(1 for s in secs if not s.get("ok")), "llm_calls": llm.usage.calls,
@@ -619,6 +622,8 @@ def main() -> None:
     o.add_argument("--week", action="append", help="ISO week, e.g. 2026-W52 (build: repeatable)")
     o.add_argument("--name", help="snapshot: the baseline's name")
     o.add_argument("--variant", help="build: write into OBSERVER_DIR/variants/NAME, leaving the drafts alone")
+    o.add_argument("--layout", choices=("minimal", "sections"), default="minimal",
+                   help="build: cards with minimal prose (default) or the first drafts' prose sections")
     o.add_argument("--item", help="section key (see the review page)")
     o.add_argument("--note", default="", help="the editor's reason or instruction (kept as feedback)")
     o.add_argument("--heading")

@@ -14,6 +14,7 @@ import statistics
 from collections import Counter
 from datetime import timedelta
 
+from panoptibot.observer import cards as CD
 from panoptibot.observer import editor as ED
 
 ACCENT, USUAL, INK = "#3a6ea5", "#c4c4c4", "#222222"
@@ -250,12 +251,40 @@ def near_misses(issue: dict, n: int = 8) -> list[dict]:
     return sorted(out, key=lambda c: -c["score"])[:n]
 
 
+def _method(issue: dict) -> str:
+    if "cards" not in issue:
+        return ("<p>Selection is a provisional heuristic (statistical interest, the local model's entertainment read, "
+                "novelty against earlier issues, diversity, a floor). The sensitivity screen and the entertainment "
+                "read are model judgements, not human review. Every number, quotation and name in a passing section "
+                "was checked against its item.</p>")
+    notes = issue.get("layout_notes", {})
+    return (f"<p>Minimal layout. Conversations: {E(str(notes.get('rule', '')))}; "
+            f"{notes.get('with_an_observation', '?')} of {notes.get('conversations_screened_publishable', '?')} "
+            f"publishable conversations had an observation that passed the checks, {notes.get('conversations_chosen', '?')} "
+            "were chosen. Facts: statistical interest at or above the floor, not featured recently, one per kind, "
+            "captions filled in from their values. The screen, the observations and the comparisons are model "
+            "judgements, not human review; the reference examples are the admins'.</p>"
+            f"<h3>As Discord messages</h3>{CD.discord_preview_html('', issue['cards'])}")
+
+
 def review_html(issue: dict, png: dict[str, bytes], frozen: str = "") -> str:
     """The review page; `frozen` names a baseline or variant, which is shown read-only (no marks to save)."""
     cands = {c["key"]: c for c in issue["candidates"]}
     img = lambda n: (f'<img class="chart" alt="{E(n)}" src="data:image/png;base64,'
                      f'{base64.b64encode(png[n]).decode()}">' if n in png else "")
     rows = []
+    for k, card in enumerate(issue.get("cards", [])):        # the minimal layout: one row per card
+        if card.get("withdrawn"):
+            continue
+        c = cands.get(card["items"][0]) or {"key": card["items"][0], "kind": "ledger", "values": {}, "lines": [],
+                                             "method": ""}
+        d = c.get("discovery") or {}
+        meta = (f"<div class='meta'>discovery strength {d.get('strength')} · grounding {E(str(d.get('grounded')))}"
+                f"{' · beat the reference examples in both orders: ' + str(c['reference_wins']) if 'reference_wins' in c else ''}"
+                f"</div>" if d else "")
+        rows.append(f"""<div class="row"><div>{CD.card_html(card, png)}{meta}
+{_review_controls(card['items'][0], len(rows), issue['week'])}</div>
+<div class="ev">{_evidence(c, issue)}</div></div>""")
     for s in issue["text"]["sections"]:
         c = cands.get(s["item"]) or {"key": s["item"], "kind": "ledger", "values": issue.get("ledger", {}),
                                      "method": "Volume and clock facts.", "lines": []}
@@ -333,9 +362,7 @@ over that came closest. Tick what should have been in.</p>{misses_html}
 <h2 style="margin-top:28px">Considered and left out</h2><table class="cands"><tr><th>kind</th><th>what</th><th>score</th>
 <th>why</th></tr>{left_out}</table>
 <h2 style="margin-top:28px">Coverage and method</h2><div class="ev"><p>{E(issue['coverage'])}</p>
-<p>Selection is a provisional heuristic (statistical interest, the local model's entertainment read, novelty against
-earlier issues, diversity, a floor). The sensitivity screen and the entertainment read are model judgements, not
-human review. Every number, quotation and name in a passing section was checked against its item.</p>
+{_method(issue)}
 <p>Timings: {E(str(p.get('seconds')))} · LLM usage: {E(str(p.get('usage')))}</p></div>
 <h2 style="margin-top:28px">Review log</h2><div class="ev">{''.join(f"<div>{E(x)}</div>" for x in issue.get('log', []) + review_log) or 'none yet'}</div>
 </main>{'' if frozen else f'<script>{REVIEW_JS}</script>'}</body></html>"""

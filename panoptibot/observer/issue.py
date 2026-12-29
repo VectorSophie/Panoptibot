@@ -73,7 +73,10 @@ def context_of(h: F.History):
     return f
 
 
-async def build(conn: psycopg.AsyncConnection, model, label: str, tz: ZoneInfo, root: Path) -> dict:
+async def build(conn: psycopg.AsyncConnection, model, label: str, tz: ZoneInfo, root: Path,
+                layout: str = "minimal") -> dict:
+    """One week's private draft. `layout` "minimal" (the default since 2026-12-30: cards, minimal.py) or
+    "sections" (the first drafts' prose, kept for comparison)."""
     t0 = time.monotonic()
     timings = {}
     wk = F.week(label, tz)
@@ -96,6 +99,8 @@ async def build(conn: psycopg.AsyncConnection, model, label: str, tz: ZoneInfo, 
     timings["candidates"] = round(time.monotonic() - t0, 1)
     await ED.screen(model, cands, context_of(h))
     timings["screen"] = round(time.monotonic() - t0, 1)
+    if layout == "minimal":
+        return await _build_minimal(conn, model, label, tz, root, h, wk, counts, focal, cands, timings, t0)
     await ED.read(model, cands)
     timings["read"] = round(time.monotonic() - t0, 1)
     past = history(root, label)
@@ -131,6 +136,53 @@ async def build(conn: psycopg.AsyncConnection, model, label: str, tz: ZoneInfo, 
                                       "repeat_window": ED.REPEAT_WINDOW, "prior_tokens": L.PRIOR_TOKENS}},
         "log": [],
     }
+    d = _dir(root, label)
+    for name, data in png.items():
+        _write(d / name, data)
+    await refresh(conn, root, issue)
+    return issue
+
+
+async def _coverage(conn, wk: F.Week, counts: L.Counts) -> str:
+    covered = await (await conn.execute(
+        "SELECT count(*) FILTER (WHERE a.message_id IS NOT NULL), count(*) FROM v_messages m"
+        " LEFT JOIN analysis.assignments a ON a.message_id = m.id WHERE m.created_at >= %s AND m.created_at < %s",
+        (wk.start, wk.end))).fetchone()
+    return (f"{covered[0]} of {covered[1]} messages of the week are in the conversation graph. History on "
+            f"record starts {counts.periods[0]:%d %b %Y}; 'first observed' means the earliest visible use. "
+            "Deleted, withheld and opted-out messages are never counted.")
+
+
+async def _build_minimal(conn, model, label, tz, root, h, wk, counts, focal, cands, timings, t0) -> dict:
+    from panoptibot.observer import minimal as MN
+    past = history(root, label)
+    recent = {c["key"] for issue in past[:ED.REPEAT_WINDOW] for c in issue.get("selected", [])}
+    cdicts = [c.as_dict() for c in cands]
+    out = await MN.layout(model, cdicts, h, root, label, recent, sorted(h.names.values()))
+    timings["layout"] = round(time.monotonic() - t0, 1)
+    chosen = [c for c in cdicts if c["selected"]]
+    lore_keys = [c["key"] for c in chosen if c["kind"].startswith("lore")]
+    png = RD.charts(h, wk, counts, focal, [k.split(":", 1)[1] for k in lore_keys][:4])
+    issue = {
+        "week": label, "range": f"{wk.start:%a %d %b %Y} to {wk.end:%a %d %b %Y} ({tz.key})", "status": "draft",
+        "built_at": datetime.now(UTC).isoformat(timespec="seconds"), "layout": "minimal",
+        "summary": {"selected": len(chosen) - sum(c["key"] == "volume" for c in chosen), "candidates": len(cdicts),
+                    "quiet": out["notes"]["conversations_chosen"] == 0,
+                    "screened_out": sum(1 for c in cdicts if c["screen"] and not c["screen"].get("publishable"))},
+        "ledger": {k: v for c in cdicts if c["key"] in LEDGER_KEYS for k, v in c["values"].items()},
+        "text": {"headline": "", "sections": [], "closing": "", "headings": False},
+        "cards": out["cards"], "layout_notes": out["notes"], "first_term_key": lore_keys[0] if lore_keys else None,
+        "candidates": cdicts,
+        "selected": [{"key": c["key"], "kind": c["kind"], "values": c["values"]} for c in chosen],
+        "coverage": await _coverage(conn, wk, counts),
+        "provenance": {"model": model.model, "prompt_sha": MN.PROMPT_SHA, "code": code_version(),
+                       "seconds": timings, "usage": model.usage.as_dict(),
+                       "parameters": {"floor": ED.FLOOR, "repeat_window": ED.REPEAT_WINDOW,
+                                      "rule": out["notes"]["rule"], "prior_tokens": L.PRIOR_TOKENS}},
+        "log": [],
+    }
+    for c in issue["candidates"]:            # the review page's tables read these
+        c.setdefault("score", c.get("interest", 0.0))
     d = _dir(root, label)
     for name, data in png.items():
         _write(d / name, data)

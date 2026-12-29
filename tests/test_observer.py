@@ -122,6 +122,17 @@ class FakeModel:
                     "unsafe_lines": [], "reason": "synthetic"}
         if "entertainment" in props:
             return {"entertainment": 2, "hook": "synthetic hook", "best_lines": [1, 2]}
+        if "worth_including" in props:                 # discovery (minimal layout)
+            return {"worth_including": True, "observation": "A synthetic observation about the saga.",
+                    "grounding": [1, 2], "format": "exchange", "exchange": [1, 2], "needs_setup": False,
+                    "strength": 2, "why_not": ""}
+        if "verdict" in props:
+            return {"verdict": "supported", "problem": ""}
+        if "pick" in props:                            # the side with the synthetic running joke wins
+            a, b = prompt.split("\n\nB:\n", 1)
+            return {"pick": "A" if "zorbly" in a else "B"}
+        if "picks" in props:
+            return {"picks": [1]}
         if "sections" in props:
             keys = json.loads(prompt[prompt.index("Items:\n") + 7:])
             return {"headline": "A synthetic week", "closing": "",
@@ -164,7 +175,7 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                                        " (%s, %s, 'A', 'live')", (m, who))
                 with tempfile.TemporaryDirectory() as d:
                     root = Path(d) / "observer"
-                    issue = await OI.build(conn, FakeModel(), WEEK, TZ, root)
+                    issue = await OI.build(conn, FakeModel(), WEEK, TZ, root, layout="sections")
                     keys = [s["item"] for s in issue["text"]["sections"]]
                     self.assertEqual(keys[0], "ledger")
                     self.assertIn("conv:" + str(cid), keys)
@@ -233,10 +244,30 @@ class BuildTest(unittest.IsolatedAsyncioTestCase):
                          "lines": [{"id": focal[3], "author": "a", "label": "a", "text": "synthetic"}]}]
                     await OI.refresh(conn, root / "variants" / "cards-x", carded)
 
+                    # the minimal layout (the default): without reference examples, listwise choice
+                    mini = root / "variants" / "minimal-x"
+                    issue = await OI.build(conn, FakeModel(), WEEK, TZ, mini)
+                    self.assertEqual(issue["layout"], "minimal")
+                    self.assertEqual(issue["cards"][0]["chart"], "days.png")
+                    self.assertTrue(issue["layout_notes"]["rule"].startswith("listwise"))
+                    conv_card = next(k for k in issue["cards"] if k["items"] == [f"conv:{cid}"])
+                    self.assertEqual(conv_card["text"], "A synthetic observation about the saga.")
+                    self.assertTrue(conv_card["lines"] and conv_card["generated"])
+                    self.assertTrue(all(not k["generated"] for k in issue["cards"] if k is not conv_card))
+                    self.assertIn("Minimal layout", (mini / WEEK / "review.html").read_text())
+                    self.assertIn("A synthetic observation", (mini / WEEK / "discord.md").read_text())
+                    # with a reference example: chosen when it wins both orders against it
+                    (mini / "references.json").write_text(json.dumps([{"key": "ref", "messages": [1, 2, 3],
+                                                                        "chosen_by": "test", "note": "synthetic"}]))
+                    issue = await OI.build(conn, FakeModel(), WEEK, TZ, mini)
+                    self.assertTrue(issue["layout_notes"]["rule"].startswith("beats"))
+                    chosen = next(c for c in issue["candidates"] if c["key"] == f"conv:{cid}")
+                    self.assertEqual((chosen["selected"], chosen["reference_wins"]), (True, 1))
+
                     # a member deletes a message the incident rests on: the section is withdrawn everywhere
                     await conn.execute("UPDATE messages SET deleted_at = now(), content = NULL, raw = NULL,"
                                        " content_state = 'deleted' WHERE id = %s", (focal[3],))
-                    self.assertEqual(await OI.refresh_all(conn, root), 4)   # the drafts, the baseline, the variants
+                    self.assertEqual(await OI.refresh_all(conn, root), 5)   # the drafts, the baseline, the variants
                     self.assertTrue(OI.load_issue(root / "variants" / "style-x", WEEK)["text"]["sections"][0]["withdrawn"])
                     after = OI.load_issue(root / "variants" / "cards-x", WEEK)
                     self.assertTrue(after["cards"][0]["withdrawn"])            # its item was withdrawn
