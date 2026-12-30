@@ -182,4 +182,56 @@ def caption(c: dict, lines: list[dict], label=lambda name: name) -> dict | None:
     if ident == "year_ago":
         return out("resurfaced", f"A year ago this week: {v['messages_then']:,} messages from {v['people_then']} "
                                  "people.", one)
+    if kind == "finding":
+        return finding_caption(ident, v, lines, L, out)
     return None        # reaction_emoji: no caption yet; a custom emoji renders as its code in Discord
+
+
+def finding_caption(fam: str, v: dict, lines: list[dict], L, out) -> dict | None:
+    """Captions for the discovery families (findings.py). Drift and reaction habits have none: private only."""
+    q = lambda t: f"\u201c{t}\u201d"
+    pct = lambda x: f"{round(100 * x)}%"
+    if fam == "callback" and len(lines) >= 2:
+        whose = "their own message" if v["same_person"] else f"{L(v['original_person'])}'s message"
+        return out("resurfaced", f"{L(v['person'])} replied to {whose} from {v['days']} days earlier.", lines[:2])
+    if fam == "resurfaced" and len(lines) >= 2:
+        return out("resurfaced", f"Back after {v['days']} days. Before that it was used {v['uses_before']} times by "
+                                 f"{v['people_before']} {'person' if v['people_before'] == 1 else 'people'}.",
+                   [lines[0], lines[-1]])
+    if fam == "habit" and lines:
+        return out("statistic", f"When {L(v['person'])} replies to {v['situation']}, {pct(v['share'])} of the replies "
+                                f"include {q(v['expression'])} ({v['uses_in_situation']} of "
+                                f"{v['replies_to_situation']}). In their other replies: "
+                                f"{pct(v['share_other_replies'])}.", lines[-2:])
+    if fam == "ritual":
+        if v.get("annual"):
+            return out("development", f"{q(v['expression'])} comes back in the same two weeks of the year: "
+                                      f"{v['first_year']} and {v['second_year']}.", lines[-1:])
+        return out("statistic", f"{pct(v['share'])} of the {v['uses']} uses of {q(v['expression'])} fell on a "
+                                f"{v['weekday']}, across {v['weeks']} weeks and {v['people']} people.", lines[-1:])
+    if fam == "record":
+        prev = v["previous_record"]
+        if v["record"] == "chain":
+            return out("statistic", f"{v['value']} people sent the same message in a row: a new record (the "
+                                    f"previous was {prev}).", lines[:1])
+        if v["record"] == "jinx" and len(lines) >= 2:
+            return out("statistic", f"Two people sent the same {v['value']} words {v['seconds']:g} seconds apart: "
+                                    f"the longest jinx on record (the previous was {prev}).", lines[:2])
+        if v["record"] == "rally":
+            return out("statistic", f"{v['value']} messages back and forth between two people, each within two "
+                                    f"minutes: a new record (the previous was {prev}).")
+        return None
+    if fam == "attempt":
+        before = ", ".join(map(str, v["answered_before"]))
+        return out("development", f"Call number {v['attempt_number']} for {q(v['activity_word'])}. The calls before "
+                                  f"drew {before} other people; this one drew {v['answered_now']}.", lines[-1:])
+    if fam == "repost" and len(lines) >= 2:
+        return out("resurfaced", f"Posted again {v['days']} days after it was first shared"
+                                 f"{' by the same person' if v['same_person'] else ''}.", lines[:2])
+    if fam == "prediction" and len(lines) >= 2:
+        return out("resurfaced", f"{L(v['person'])} called it, by their own account, {v['days']} days ahead.",
+                   lines[:2])
+    if fam == "spread":
+        return out("development", f"{v['adopters']} people now use {q(v['expression'])}; {v['adopted_after_seeing']} "
+                                  "of them took it up after seeing it in a channel they were in.", lines[:1])
+    return None

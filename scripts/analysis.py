@@ -430,7 +430,9 @@ async def observer(url: str, args) -> dict:
             if args.action == "build":      # several weeks: oldest first, so each sees the issues before it
                 store = root / "variants" / args.variant if args.variant else root   # a variant never touches drafts
                 for week in sorted(args.week):
-                    issue = await OI.build(conn, llm, week, tz, store, args.layout)
+                    issue = await OI.build(conn, llm, week, tz, store, args.layout,
+                                           OI.FD.PUBLISHABLE if args.findings == "all" else
+                                           tuple(x for x in args.findings.split(",") if x and x != "none"))
             elif args.action == "drop":
                 issue = await OI.drop(conn, root, args.week[0], args.item, args.note)
             elif args.action == "regenerate":
@@ -624,6 +626,8 @@ def main() -> None:
     o.add_argument("--variant", help="build: write into OBSERVER_DIR/variants/NAME, leaving the drafts alone")
     o.add_argument("--layout", choices=("minimal", "sections"), default="minimal",
                    help="build: cards with minimal prose (default) or the first drafts' prose sections")
+    o.add_argument("--findings", default="all",
+                   help="build: discovery families offered as candidates (all, none, or a comma list; minimal layout)")
     o.add_argument("--item", help="section key (see the review page)")
     o.add_argument("--note", default="", help="the editor's reason or instruction (kept as feedback)")
     o.add_argument("--heading")

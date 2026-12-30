@@ -23,6 +23,7 @@ from panoptibot.analysis.store import code_version
 from panoptibot.observer import cards as CD
 from panoptibot.observer import editor as ED
 from panoptibot.observer import facts as F
+from panoptibot.observer import findings as FD
 from panoptibot.observer import lore as L
 from panoptibot.observer import render as RD
 from panoptibot.observer import writer as W
@@ -74,9 +75,10 @@ def context_of(h: F.History):
 
 
 async def build(conn: psycopg.AsyncConnection, model, label: str, tz: ZoneInfo, root: Path,
-                layout: str = "minimal") -> dict:
+                layout: str = "minimal", findings: tuple[str, ...] = FD.PUBLISHABLE) -> dict:
     """One week's private draft. `layout` "minimal" (the default since 2026-12-30: cards, minimal.py) or
-    "sections" (the first drafts' prose, kept for comparison)."""
+    "sections" (the first drafts' prose, kept for comparison). `findings`: the discovery families (findings.py)
+    offered as candidates in the minimal layout; () for none."""
     t0 = time.monotonic()
     timings = {}
     wk = F.week(label, tz)
@@ -94,6 +96,9 @@ async def build(conn: psycopg.AsyncConnection, model, label: str, tz: ZoneInfo, 
     timings["load_and_count"] = round(time.monotonic() - t0, 1)
 
     facts = F.weekly(h, wk, counts, focal, focal_of)
+    if layout == "minimal" and findings:
+        facts += FD.for_week(h, wk, names, counts, lambda at: periods[week_start(at)], findings)
+        timings["findings"] = round(time.monotonic() - t0, 1)
     incidents = await F.incidents(conn, h, wk)
     cands = [ED.from_fact(h, f) for f in facts] + [ED.from_incident(h, i) for i in incidents]
     timings["candidates"] = round(time.monotonic() - t0, 1)

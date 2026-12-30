@@ -123,7 +123,7 @@ def from_fact(h: F.History, f: F.Fact) -> Candidate:
     """Facts with evidence messages get those messages and a little context as quotable lines."""
     lines: list[dict] = []
     if f.messages and f.kind in ("reactions", "pairs", "milestone", "people", "lore", "lore_new", "lore_revived",
-                                 "lore_history", "year_ago"):
+                                 "lore_history", "year_ago", "finding"):
         shown = [h.by_id[i] for i in f.messages[:3] if i in h.by_id]
         lines = _lines(h, shown)
     return Candidate(f.key, f.kind, f.values, f.method, f.people, f.messages, f.conversations, lines, f.interest)
