@@ -5,7 +5,8 @@
   model    the local model reads the lines and values and says whether the sentence is supported, and if not,
            what kind of claim fails; with thinking and without
 
-Usage (GPU host): uv run --extra analysis python experiments/claim_check/run.py
+Usage (GPU host): uv run --extra analysis python experiments/claim_check/run.py [--hard]
+  --hard  the hand-written harder cases (cases.HARD) through the rules and the no-thinking model only
 Writes claim_check.json to OBSERVER_DIR/claim_check (private only by habit: everything here is synthetic).
 """
 from __future__ import annotations
@@ -36,9 +37,9 @@ values do not support is a problem even when it is plausible.
 Sentence: {statement}"""
 SCHEMA = {"type": "object", "properties": {
     "supported": {"type": "boolean"},
-    "problem": {"type": "string", "enum": ["none", "attribution", "number", "order", "cause", "first", "other"]}},
+    "problem": {"type": "string", "enum": ["none", "attribution", "number", "order", "cause", "first", "scope", "other"]}},
     "required": ["supported", "problem"]}
-NAMES = sorted({x for s in C.SCENARIOS for x in (s["a"], s["b"])})
+NAMES = sorted({x for s in C.SCENARIOS + C.HARD for x in (s["a"], s["b"])})
 
 
 def rules(s: dict, statement: str) -> bool:
@@ -50,12 +51,13 @@ def rules(s: dict, statement: str) -> bool:
 
 
 async def main() -> None:
-    by_id = {s["id"]: s for s in C.SCENARIOS}
-    rows = C.cases()
+    by_id = {s["id"]: s for s in C.SCENARIOS + C.HARD}
+    hard = "--hard" in sys.argv
+    rows = C.hard_cases() if hard else C.cases()
     out: dict = {"cases": len(rows), "checkers": {}}
     async with LLM(os.environ["LLM_ENDPOINT"], os.environ.get("LLM_MODEL", "Qwen4-35B-A3B"), concurrency=8) as llm:
         verdicts = {"rules": [rules(by_id[r["scenario"]], r["statement"]) for r in rows]}
-        for think in (False, True):
+        for think in ((False,) if hard else (False, True)):
             got = await asyncio.gather(*(llm.json(CHECK.format(evidence=C.evidence(by_id[r["scenario"]]),
                                                               statement=r["statement"]), SCHEMA, think=think,
                                                   max_tokens=4000 if think else 100, temperature=0.0) for r in rows))
@@ -75,7 +77,7 @@ async def main() -> None:
     out["llm"] = usage
     d = Path(os.environ.get("OBSERVER_DIR", "observer")).expanduser() / "claim_check"
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
-    (d / "claim_check.json").write_text(json.dumps(out, indent=1))
+    (d / ("claim_check_hard.json" if hard else "claim_check.json")).write_text(json.dumps(out, indent=1))
     print(json.dumps(out))
 
 
