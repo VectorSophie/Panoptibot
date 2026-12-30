@@ -68,6 +68,16 @@ def cand(key, kind="incident", score=0.0, publishable=True, ent=2, people=(1,), 
     return c
 
 
+class ClausesTest(unittest.TestCase):
+    def test_a_false_claim_beside_a_true_one_is_checked_alone(self) -> None:
+        from panoptibot.observer import minimal as MN
+        self.assertEqual(MN.clauses("Kit suggested the map and Moss set the time."),
+                         ["Kit suggested the map.", "Moss set the time."])
+        self.assertEqual(MN.clauses("The cat beat the lock; nobody was surprised."),
+                         ["The cat beat the lock.", "nobody was surprised."])
+        self.assertEqual(MN.clauses("Salt and pepper."), ["Salt and pepper."])     # too short to split
+
+
 class SelectTest(unittest.TestCase):
     def test_screen_floor_novelty_and_quiet_weeks(self) -> None:
         cs = [cand("conv:1"), cand("conv:2", publishable=False), cand("conv:3", ent=0),

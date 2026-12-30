@@ -26,6 +26,7 @@ import asyncio
 import hashlib
 import json
 import random
+import re
 from pathlib import Path
 
 from panoptibot.observer import cards as CD
@@ -108,6 +109,13 @@ FAMILY = {"newcomer": "people", "return": "people", "surge": "people", "pair": "
 PROMPT_SHA = hashlib.sha256((DISCOVER + GROUNDED + PAIR + LIST).encode()).hexdigest()[:12]
 
 
+def clauses(sentence: str) -> list[str]:
+    """A deterministic split into claims, at semicolons, colons and an 'and' joining two clauses; each part keeps at
+    least three words (experiments/claim_check: whole-sentence checks missed every mixed true-and-false case)."""
+    parts = [p.strip(" .") for p in re.split(r";|:|,? and (?=[A-Z]|\w+ \w+)", sentence)]
+    return [p + "." for p in parts if len(p.split()) >= 3] or [sentence]
+
+
 def numbered(lines: list[dict], lab: dict[str, str]) -> str:
     return "\n".join(f"[{l['n']}] {lab.get(l['author'], l['author'])}: {l['text']}" for l in lines)
 
@@ -142,18 +150,23 @@ async def discover(model, c: dict, lab: dict[str, str], names: list[str]) -> dic
     if len(lines) < 2:
         return {"worth_including": False, "usable": False, "why_not": "too few screened lines"}
     context = f"{v.get('messages')} messages, {v.get('people')} people, over {v.get('span_hours')} hours"
+    info: dict = {}
     out = await model.json(DISCOVER.format(context=context, lines=numbered(lines, lab)), DISCOVER_SCHEMA, think=True,
-                           max_tokens=6000, temperature=0.0)
+                           max_tokens=6000, temperature=0.0, info=info)
     if not isinstance(out, dict):
-        return {"failed": True, "worth_including": False, "usable": False}
+        return {"failed": True, "worth_including": False, "usable": False, "finish": info.get("finish_reason")}
     ns = {l["n"] for l in lines}
-    d = {**out, "grounding": [n for n in out["grounding"] if n in ns], "exchange": [n for n in out["exchange"] if n in ns]}
+    d = {**out, "grounding": [n for n in out["grounding"] if n in ns], "exchange": [n for n in out["exchange"] if n in ns],
+         "finish": info.get("finish_reason")}       # "length": the reply was cut off (reasoning used the budget)
     d["checks"] = ([p for p in W.verify(d["observation"], _check_item(c, lab), names) if "words" not in p]
                    if d["worth_including"] else [])
     if d["worth_including"] and d["observation"]:
-        g = await model.json(GROUNDED.format(sentence=d["observation"], lines=numbered(lines, lab)), GROUNDED_SCHEMA,
-                             think=True, max_tokens=4000)
-        d["grounded"] = g.get("verdict") if isinstance(g, dict) else "failed"
+        parts = clauses(d["observation"])          # a false claim beside a true one passes a whole-sentence check
+        gs = await asyncio.gather(*(model.json(GROUNDED.format(sentence=p, lines=numbered(lines, lab)), GROUNDED_SCHEMA,
+                                               think=True, max_tokens=4000) for p in parts))
+        verdicts = [g.get("verdict") if isinstance(g, dict) else "failed" for g in gs]
+        d["grounded"] = next((v for v in ("failed", "unsupported", "partly") if v in verdicts), "supported")
+        d["grounded_clauses"] = len(parts)
     d["usable"] = bool(d["worth_including"] and d["observation"] and not d["checks"] and d["grounding"]
                        and d.get("grounded") in ("supported", "partly"))
     return d

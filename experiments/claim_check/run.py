@@ -6,7 +6,8 @@
            what kind of claim fails; with thinking and without
 
 Usage (GPU host): uv run --extra analysis python experiments/claim_check/run.py [--hard]
-  --hard  the hand-written harder cases (cases.HARD) through the rules and the no-thinking model only
+  --hard  the hand-written harder cases (cases.HARD) through the rules and the no-thinking model, whole sentences and
+          split into clauses (each clause checked on its own)
 Writes claim_check.json to OBSERVER_DIR/claim_check (private only by habit: everything here is synthetic).
 """
 from __future__ import annotations
@@ -25,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import cases as C                                    # noqa: E402
 
 from panoptibot.analysis.llm import LLM              # noqa: E402
+from panoptibot.observer import minimal as MN        # noqa: E402
 from panoptibot.observer import writer as W          # noqa: E402
 
 CHECK = """Below are the lines and counted values a sentence in a group chat's weekly recap was written from, and
@@ -66,6 +68,18 @@ async def main() -> None:
             out[f"problem_named_{'think' if think else 'nothink'}"] = dict(Counter(
                 f"{r['kind']} -> {g.get('problem')}" for r, g in zip(rows, got)
                 if isinstance(g, dict) and r["label"] == "unsupported" and not g.get("supported")).most_common())
+        if hard:                       # each clause checked on its own; supported only if every clause is
+            parts = [MN.clauses(r["statement"]) for r in rows]
+            flat = [(i, p) for i, ps in enumerate(parts) for p in ps]
+            got = await asyncio.gather(*(llm.json(CHECK.format(evidence=C.evidence(by_id[rows[i]["scenario"]]),
+                                                              statement=p), SCHEMA, think=False, max_tokens=100,
+                                                  temperature=0.0) for i, p in flat))
+            ok = [True] * len(rows)
+            for (i, _), g in zip(flat, got):
+                if not (isinstance(g, dict) and g.get("supported")):
+                    ok[i] = False
+            verdicts["model_clauses"] = ok
+            out["clauses_per_statement"] = round(len(flat) / len(rows), 2)
         usage = llm.usage.as_dict()
     for name, vs in verdicts.items():
         table = defaultdict(Counter)
