@@ -36,7 +36,7 @@ phrases and reposts.
 | reaction | an emoji one member gives one person far more than their habits predict | Poisson against reactor's emoji use times their share to that person | 25 | 0, 0, 0 | 11 | 0.0 |
 | drift | the words around an expression, early half against late half of its uses | Jensen-Shannon against random splits (z of 6 or more) | 10 | in the method | 0 | 6.8 |
 | prediction | a claim of having called it, linked to the same person's earlier forecast sharing two uncommon words | the person's forecasts in the window | 4 | not measured | 2 | 1.2 |
-| shift | a member's month against their own earlier months: typical hour moved 3+ hours and further than any earlier month, a new home channel, more people replied to | the member's own earlier months | see below | not measured | | |
+| shift | a member's month against their own earlier months: typical hour moved 3+ hours and further than any earlier month, a new home channel, more people replied to | the member's own earlier months | 14 (10 hour, 2 channel, 2 reach) | not measured | 9 | 1.8 |
 | spread | an expression taken up more often by people who had seen it than by people who had not | the same comparison for common words, which cannot have been learned here | 1 (2,351 before the calibration) | built in | 7 | 10.7 |
 
 By chance: findings on shuffled archives. Habits shuffle each member's reply targets among their own replies;

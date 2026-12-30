@@ -209,3 +209,51 @@ to 0.326, fragment and the real queries unchanged at 1.0, latency the same (medi
 
 No reranking model is downloaded on the GPU host (none was cached), so a small cross-encoder could not be tried
 without a new acquisition; see the model program proposals, revision 1b.
+
+## Small rerankers (2026-12-30)
+
+Two open-weight rerankers, downloaded with pinned revisions for a bounded inference-only comparison (approved
+2026-12-30; no training, nothing deployed): Alibaba-NLP/gte-multilingual-reranker-base (revision 9ba3cad, Apache-2.0,
+a 306M encoder cross-encoder, 70+ languages, about 600 MB) and Qwen/Qwen3-Reranker-0.6B (revision e61197e, Apache-2.0,
+a 0.6B decoder answering yes or no, 100+ languages, about 1.2 GB). bge-reranker-v2-m3 was passed over for size (2.3 GB
+of float32 weights) and jina-reranker-v2 for its non-commercial licence. `small_rerank.py` shows every reranker a
+candidate the way production shows the generative one (title when not stale, passages around its two best hits,
+1,024 tokens), over the same 168 queries as `depth.py` (40 each of gist, who-and-when and fragment from the
+benchmark, 46 event queries, the admins' 2 real ones). GPU runs went through gpuq.
+
+Whole archive, share found in the top 4 / mean reciprocal rank:
+
+| pipeline | event (46) | gist (40) | who and when (40) | fragment (40) | real (2) |
+|---|---|---|---|---|---|
+| max (production order) | .13 / .09 | .55 / .49 | .33 / .26 | .98 / .93 | .5 / .14 |
+| mix (interleaved, deployed window) | .11 / .08 | .55 / .50 | .33 / .28 | .95 / .93 | .5 / .31 |
+| qwen4@30 (deployed rerank, when the model is loaded) | .26 / .23 | .85 / .78 | .60 / .56 | .95 / .96 | 1.0 / .75 |
+| gte@30 | .24 / .20 | .83 / .75 | .63 / .56 | 1.0 / 1.0 | .5 / .27 |
+| gte@100 | .33 / .24 | .85 / .72 | .68 / .57 | 1.0 / 1.0 | .5 / .28 |
+| qwen3r@100 | .15 / .15 | .88 / .75 | .63 / .54 | 1.0 / .98 | .5 / .53 |
+| gte@100+mix (fused) | .22 / .14 | .80 / .67 | .58 / .52 | 1.0 / .97 | .5 / .27 |
+| gte@100 then qwen4 on its top 30 | .50 / .40 | .95 / .89 | .78 / .69 | .98 / .96 | 1.0 / 1.0 |
+| qwen3r@100 then qwen4 on its top 30 | .52 / .43 | .95 / .90 | .73 / .66 | .95 / .94 | 1.0 / .75 |
+
+What the shortlist holds: gte's top 30 out of 100 contains the wanted conversation for .52 of event, .98 of gist and
+.88 of who-and-when queries, against .30, .90 and .70 for the deployed window (mix's top 30). The admins' two real
+queries: production order ranks 4 and 36; the deployed rerank 1 and 2; gte alone 2 and 15; gte then qwen4 1 and 1.
+
+As the archive grows (same queries and labels, those whose answers lie inside the smallest slice; 33 event, 26 gist,
+31 who-and-when), top 4 from the 2026-12-01 slice to everything: max .18 to .15 (event), .65 to .50 (gist), .36 to
+.32 (who and when); gte@100 .42 to .33, .85 to .77, .68 to .65. gte loses less than the order it reranks, and its
+lead over production holds at every size.
+
+Resources: gte on GPU scores 100 candidates in 0.1 s (26,740 pairs in 27 s), 594 MB resident and 955 MB at peak; on
+CPU (16 threads) 3.1 s for 30 and 10.2 s for 100, 2.4 GB of RAM. Qwen3-Reranker on GPU takes 0.67 s for 100 and
+10.7 GB at peak (batch 16); on CPU 26 s for 30 and 93 s for 100: not usable there. Both load in 4 to 5 s.
+
+Reading: a small cross-encoder over a wider pool fixes most of what the deployed reranker fixes, without the large
+model, and is better on events and who-and-when; it is weaker on one of the admins' two real queries (rank 15 against 2).
+Used as the stage before the generative rerank it gives the best result everywhere: widening the pool to 100 and
+cutting it with gte puts more right answers in front of the large model. Fusing gte with the old order hurts.
+Qwen3-Reranker is not better than gte here and costs far more. Caveats: event and benchmark queries are
+machine-written from the conversations they look for; the real set is two queries; labels are conversation-level;
+titles are generated text and can help gist queries. Not deployed. A proposal, for the admins: gte on the GPU host
+next to the embedder (about 600 MB of GPU memory, always loaded), candidates widened to 100, gte's order as the
+fallback when the large model is unavailable and its top 30 as the large model's input when it is.

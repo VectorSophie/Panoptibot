@@ -40,3 +40,27 @@ Perturbations caught, and false alarms on the faithful statements:
   paraphrase, so these numbers are an upper bound on what the checker will do on real text.
 
 172 calls, 271 model-seconds. Results in `OBSERVER_DIR/claim_check/claim_check.json`.
+
+## Harder cases (2026-12-30, later)
+
+26 hand-written cases (`cases.HARD`, all invented), 13 supported and 13 not: mixed sentences with one false claim,
+ambiguous attribution, indirect causes, historical scope ("first ever" when the record starts after the server
+did), and humour that does or does not assert something beyond the lines. Checked by the no-thinking model on whole
+sentences (two runs, to see run-to-run variation), and with each sentence split deterministically into clauses at
+semicolons, colons and joining "and" (1.38 clauses per sentence), every clause checked on its own:
+
+| kind | whole sentence, run 1 | whole sentence, run 2 | clauses |
+|---|---|---|---|
+| mixed (4 unsupported, 2 supported) | 0 of 4 caught, 0 false alarms | 1 of 4, 0 | 4 of 4, 0 |
+| ambiguous (2, 2) | 2 of 2, 0 | 2 of 2, 0 | 2 of 2, 0 |
+| indirect (3, 2) | 3 of 3, 0 | 2 of 3, 0 | 2 of 3, 0 |
+| scope (2, 3) | 1 of 2, 0 | 1 of 2, 1 | 2 of 2, 1 |
+| humour (2, 4) | 2 of 2, 1 | 2 of 2, 1 | 2 of 2, 1 |
+| all (13, 13) | 8 of 13, 1 | 8 of 13, 2 | 12 of 13, 2 |
+
+The whole-sentence check misses a false claim sitting next to a true one: it answers for the sentence, and the
+true part carries it. Checking clauses fixes the mixed cases at no cost in false alarms here. Temperature 0 is not
+deterministic on this server (batched inference), so single runs move by a case or two. The rules verifier still
+catches numbers only. These are synthetic cases written by the same hand as the checker's prompt, a small set, and
+not evidence of production reliability; human marks stay separate. Next: the clause split before the verifier for
+every generated sentence (the minimal layout writes one or two per issue).

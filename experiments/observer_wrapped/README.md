@@ -199,6 +199,77 @@ not publishable"). Not adopted. Recommended: keep
 out on any dissent only where the main screen names a severe category (8 items in five weeks), and decide editorial
 ones by the main screen with the review marks.
 
+## Reference sensitivity, the screening policy and discoveries (2026-12-30, after the approvals)
+
+The two W51 references are temporary anchors. `refsens.py` reran the production rule on the drafts' usable
+conversations (40, 31, 42, 22 and 43 in W48 to W52) with different reference sets:
+
+| reference set | chosen per week | Jaccard with the same rule's rerun |
+|---|---|---|
+| both (production) | 5, 2, 4, 3, 5 | 1.0 by definition |
+| first example only | 6, 1, 3, 2, 2 | 0.57, 0.0, 0.4, 0.67, 0.4 |
+| second example only | 3, 1, 2, 3, 5 | 0.33, 0.5, 0.5, 0.5, 0.43 |
+| first plus an ordinary W51 conversation | 2, 2, 5, 2, 5 | 0.4, 0.33, 0.5, 0.25, 0.43 |
+| two conversations chosen in other weeks | 1, 1, 1, 1, 1 | 0.2, 0.0, 0.0, 0.33, 0.2 |
+
+The rerun with the production references itself agreed with the drafts' choice at 0.8, 0.0, 0.5, 0.67 and 0.5
+(W49: none chosen in the drafts, two in the rerun). So the rule is noisy from run to run: with one discrete answer
+per order and a win required in both, a close call flips. Swapping a reference changes the choice about as much as
+rerunning does, an ordinary reference did not lower the bar measurably, and references from other weeks (the
+model's own earlier picks) made it strictest. W49's empty draft was partly chance. `rejected.html` (bundle, Audit)
+lists, per week, every usable conversation left out with its wins, observation and exchange, and every unusable one
+with its reason, for the admins to judge whether the rule is too strict. `pairprob.py` tested whether averaging the
+answer probabilities over both orders is steadier than discrete wins, two runs each on the rebuilt drafts:
+
+| week | usable | discrete: chosen, run-to-run Jaccard | averaged probability: chosen, run-to-run Jaccard |
+|---|---|---|---|
+| W48 | 38 | 4 and 3, 0.40 | 25 and 26, 0.89 |
+| W49 | 28 | 2 and 1, 0.00 | 19 and 19, 0.81 |
+| W50 | 34 | 2 and 2, 0.33 | 21 and 21, 0.91 |
+| W51 | 20 | 2 and 4, 0.20 | 12 and 14, 0.86 |
+| W52 | 37 | 0 and 0, (both empty) | 20 and 19, 0.70 |
+
+Averaged over both orders, the model prefers most candidates to the references (55 to 70 percent clear 0.5 against
+both), and the averaged choice is steady. The discrete rule's strictness therefore comes mostly from requiring two
+close calls to fall the same way, not from a stable bar, and the two rules barely agree (Jaccard 0.0 to 0.17). The
+production default is unchanged, as asked; a calibrated margin on the averaged probability (a threshold set from
+the admins' marks, with abstention) is the candidate replacement once marks exist.
+
+The second reference example has no card because of a style check, not grounding: its observation passed the
+grounding check ("supported", strength 2) but ended without punctuation, which the verifier reads as cut off. With
+thinking on, the reasoning shares the token budget, so it may really have been cut off; finish reasons were not
+recorded then and are now (`discovery.finish`). The check stays as it is.
+
+Screening policy (approved 2026-12-30, in production): every candidate the main screen passes is screened twice more,
+sampled; a repeat that finds it not publishable while it or the main screen names a severe category (health, mental
+health, self-harm, grief, trauma, private details, illegal activity) excludes it, and a repeat that excludes lines
+under a severe category excludes those message ids. Other disagreements stay with the main screen and are recorded
+and badged on the review page. The two defects that leaked material are regression tests now
+(`tests/test_observer_screen_audit.py`), with an auditor that rebuilds the excluded set from the prompts and answers
+alone and a stand-in model that repeats whatever it reads; reintroducing either defect makes them fail. Every draft
+built before the fix (both earlier baselines and all 16 variants, 90 issues) is marked as a contaminated historical
+baseline: a banner, a bundle label, never approvable, never selection history.
+
+Discovery families ([experiments/discoveries](../discoveries/README.md)) are offered to the minimal layout as optional
+candidates; the rebuilt drafts and the comparison with the previous ones are below.
+
+Rebuilt W48 to W52 with the discovery families, the dissent rule and clause-level grounding (the previous minimal
+drafts are frozen as `2026-12-30-minimal-drafts`, in the bundle under Earlier drafts):
+
+| week | conversations, before / now (still chosen) | cards before / now | discovery cards | generated words before / now |
+|---|---|---|---|---|
+| W48 | 4 / 4 (2) | 11 / 9 | 0 | 91 / 85 |
+| W49 | 0 / 2 (0) | 4 / 8 | 2 (resurfaced, ritual) | 0 / 37 |
+| W50 | 5 / 6 (1) | 9 / 12 | 2 (ritual, repost) | 95 / 122 |
+| W51 | 3 / 5 (1) | 7 / 12 | 3 (callback, resurfaced, ritual) | 62 / 101 |
+| W52 | 7 / 1 (0) | 9 / 6 | 3 (callback, ritual, prediction) | 138 / 22 |
+
+Discovery candidates per week were 2 to 10 (the families' events in that week, and patterns first crossing their
+threshold); 1 to 4 a week were screened out. Of the 19 conversations the previous drafts chose, 4 are still chosen;
+7 lost the reference comparison on rerun, 4 had no usable observation this time, 3 fell to a severe dissent and 1 to
+the main screen. Most of the churn is the comparison's run-to-run noise, not the new material. Each build took
+about 8 to 10 minutes, of which the families about 110 s (computed twice, before and after the week).
+
 ## Limits
 
 One sample per approach and week, five weeks, one model for most of it. Every judgement above that is not a count

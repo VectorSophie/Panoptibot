@@ -662,3 +662,43 @@ and reviews now live in one record: [decisions.md](decisions.md).
 - The model program proposals gain a revision for the two ranking problems (contextual retrieval, editorial
   preference), kept apart.
 - Stage 1, second night pending; first night's coverage: 14,593 of 67,372 messages in the window (22 percent).
+
+## 2026-12-30, afternoon: history rewrite and privacy checks, the dissent rule, small rerankers, discoveries
+
+- Privacy: an audit of every reachable commit (the new deterministic check plus a local-model review of each added
+  line) found private details in four commits unique to `analysis-core/production`, two of them from the
+  2026-12-28 incident that the scrub had left in history. Those commits were rewritten with a lease, verified from a
+  fresh clone (tip tree identical, other branches untouched); a recovery bundle is in private storage. Older
+  commits shared with `master` were not rewritten; what to do with them is the admins' decision.
+  Pre-commit and pre-push hooks now run `dev/privacy_check.py` (private lists built outside the repository, hashed
+  phrases, findings shown without the matched text) and pre-push adds the local-model review. On the first day they
+  caught two real figures and a host path in new code before commit.
+- Screening: two sampled repeat screens per publishable candidate; a severe dissent excludes the candidate or its
+  lines, editorial ones are flagged for review. In the rebuilt drafts that excluded 3 to 16 candidates and 25 to 39
+  candidates' lines a week. An independent regression audit covers both leak mechanisms. Every earlier baseline and
+  variant (90 issues) is marked contaminated.
+- `/recall`: gte-multilingual-reranker-base over 100 candidates, without the large model, beats the deployed
+  rerank on events (.33 against .26 found in the top 4) and who-and-when (.68 against .60), ties on gist (.85), and
+  as the stage before the large model gives the best results measured (events .50, gist .95, who-and-when .78, both
+  real queries first); 594 MB of GPU memory and 0.1 s per query, or 10 s on CPU. Qwen3-Reranker-0.6B costs more and
+  is not better. Not deployed; a proposal.
+- Discoveries: twelve families in `findings.py` over all 416,887 messages in about a minute, four of them checked
+  against shuffled archives (habits 36 against 2 to 5 by chance, rituals 25 against 4 to 6, reaction habits 25
+  against none). Spread is a negative result: calibrated against common words, one expression of 2,351 remains. A
+  private browser page is in the bundle. The minimal layout offers the publishable families as candidates.
+- Rebuilt W48 to W52 (the previous minimal drafts frozen as a baseline): 4, 2, 6, 5 and 1 conversations; 9, 8, 12,
+  12 and 6 cards; 0, 2, 2, 3 and 3 discovery cards. Of the 19 conversations the previous drafts chose, 4 are still
+  chosen, 7 lost the reference comparison on rerun, 4 had no usable observation this time, 3 fell to a severe
+  dissent and 1 to the main screen. The reference rule is noisy from run to run (Jaccard 0.0 to 0.8 between a rerun
+  and the drafts), and swapping a reference moves the choice about as much. Two reruns of the rule in one session agreed at
+  Jaccard 0.0 to 0.4; averaging the answer probabilities over both orders is steady (0.70 to 0.91) but shows the
+  model preferring most candidates to the references, so the rule's strictness is mostly noise. Unchanged until
+  marks exist to calibrate a margin.
+- The second W51 reference example failed a style check (no closing punctuation), not grounding; finish reasons are
+  recorded now. Observations are grounded clause by clause: on 26 harder synthetic claims a whole-sentence check
+  missed every false claim placed beside a true one, a clause check caught all four.
+- Stage 1, night 2: 15,303 messages in 2 h 33 min; 29,884 of 67,372 in the window (44 percent). All five replies
+  split across a lane cut are more than a day after their parent (5 of 9, against 1 of 35 elsewhere); none under a
+  day. No references from drafts, baselines or the Chronicle point to a retired conversation. The vLLM load sampler
+  recorded nothing during the nightly (the metrics port did not answer), so the busy threshold is still untested
+  against real contention.

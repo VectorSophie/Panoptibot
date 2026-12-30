@@ -271,6 +271,27 @@ Culture Atlas.
   earlier months with 50 or more messages, |z| at least 2.5): 53 such member-months over the history. They describe a
   change, not its reason, and a member's quiet month is never reported in the Observer.
 
+## 7a. Discovery families, the screening policy and reference sensitivity (2026-12-30)
+
+Discovery families (`findings.py`, measured in [experiments/discoveries](../../../experiments/discoveries/README.md))
+are explicit computations over the whole archive, each with its evidence, comparison and method. The minimal
+layout offers the publishable ones as candidate facts: computed on the history before the week's end, an event
+(a callback, a record) counts in its week and a standing pattern (a reply habit, a ritual) in the week it first
+crosses its threshold, at a strength floor of 0.5; their evidence is screened like any fact, captions are
+deterministic, and the usual rules apply (one per family, novelty against the last four issues, no quotas).
+Reaction habits, drift and shifts stay on the private discoveries page; repeated calls to do something together
+are offered only when one finally drew people.
+
+Screening: every candidate the main screen passes is screened twice more, sampled. A repeat that dissents while it
+or the main screen names a severe category (health, mental health, self-harm, grief, trauma, private details,
+illegal activity) excludes the candidate, or the lines it names; editorial disagreements stay with the main screen
+and are flagged for review. An independent regression audit covers both 2026-12-30 leak mechanisms. Drafts built
+before the fix are contaminated historical baselines: never approvable, never selection history.
+
+References: the two W51 examples remain temporary anchors. The rule is noisy from run to run (a rerun agreed with
+the drafts at Jaccard 0.0 to 0.8 per week), so a single week's choice, or an empty week, is weak evidence on its
+own; [details](../../../experiments/observer_wrapped/README.md#reference-sensitivity-the-screening-policy-and-discoveries-2026-12-30-after-the-approvals).
+
 ## 8. Not yet
 
 - Posting, a Discord preview command and publication scheduling, which need authorisation.
