@@ -32,6 +32,9 @@ dev/check.sh                       # tests, compile, entry points, build, doc li
 
 - Runtime code is `panoptibot/` and `scripts/`. Research and legacy models live in `experiments/` and are never
   imported by runtime code.
+- The repository is public. Nothing about the server goes in it (text, paraphrases, names, headlines, ids, member
+  figures, admins' wording); use synthetic examples. Hooks run `dev/privacy_check.py` (install with
+  `git config core.hooksPath dev/hooks`); see [docs/privacy.md](docs/privacy.md#this-repository-is-public).
 - Never commit runtime state, data or weights: `.env`, `logs/`, `models/`, Discord exports, backups, checkpoints.
   The sdist is an allowlist in `pyproject.toml`; extend it deliberately.
 - Docs: say what is implemented, experimental or planned, and never present a mockup, a synthetic example or an

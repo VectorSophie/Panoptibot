@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Privacy checks on every commit about to be pushed, messages included.
+#  1. dev/privacy_check.py (generic rules and the private lists): blocks on any finding.
+#  2. dev/privacy_review.py through a local model, if configured in this clone's git config:
+#       git config panoptibot.reviewssh   <user>@<gpu-host>
+#       git config panoptibot.reviewcmd   'cd <checkout> && PRIVACY_REVIEW_URL=... PRIVACY_REVIEW_MODEL=... .venv/bin/python dev/privacy_review.py -'
+#     Blocks when the model flags a line. When the model is not loaded the review is skipped and the skip is
+#     logged to .git/privacy-review.log; the deterministic check above still applies.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)"
+zero=0000000000000000000000000000000000000000
+status=0
+ssh_target="$(git config --get panoptibot.reviewssh || true)"
+review_cmd="$(git config --get panoptibot.reviewcmd || true)"
+while read -r _lref lsha _rref rsha; do
+  [ "$lsha" = "$zero" ] && continue
+  if [ "$rsha" = "$zero" ]; then range="$lsha --not --remotes"; else range="$rsha..$lsha"; fi
+  python3 dev/privacy_check.py --range "$range" || status=1
+  if [ -n "$ssh_target" ] && [ -n "$review_cmd" ]; then
+    python3 dev/privacy_check.py --emit "$range" | ssh "$ssh_target" "$review_cmd"
+    rc=${PIPESTATUS[1]}
+    if [ "$rc" = 1 ]; then status=1
+    elif [ "$rc" != 0 ]; then echo "$(date -Iseconds) $lsha model review skipped (exit $rc)" >> .git/privacy-review.log
+      echo "privacy review: skipped (exit $rc); the deterministic check still applied" >&2
+    fi
+  else
+    echo "privacy review: not configured in this clone (see dev/hooks/pre-push)" >&2
+  fi
+done
+exit $status

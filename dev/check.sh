@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Everything a change must pass: tests, compile, entry-point imports, package build, doc links.
+# Everything a change must pass: tests, compile, entry-point imports, package build, doc links, privacy.
 # Usage: dev/check.sh   (from anywhere; exits non-zero on the first failure)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -23,3 +23,4 @@ if tar tzf "$out"/*.tar.gz | grep -E '/(\.claude|\.env|logs|models|catboost_info
 fi
 echo "ok $(ls "$out" | tr '\n' ' ')"
 echo "== links";        python3 dev/check-links.py
+echo "== privacy";      python3 dev/privacy_check.py --tree

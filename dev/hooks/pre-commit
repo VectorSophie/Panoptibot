@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Privacy check on the staged changes. Install once per clone: git config core.hooksPath dev/hooks
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+exec python3 dev/privacy_check.py --staged

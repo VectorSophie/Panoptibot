@@ -57,3 +57,27 @@ removed. Statistics never report a person's activity dropping.
 
 **One enforcement point.** Analysis, search indexing and training read only filtered database views that apply
 all of the above. The read-only account used for training can read nothing else.
+
+## This repository is public
+
+The code is public; nothing about the server may enter it. That covers message text and paraphrases of it, member,
+channel and topic names, draft headlines and observations, admins' queries and feedback, message ids, and figures
+about an identifiable member. Tests and documentation use synthetic examples (placeholder names, invented words),
+labelled as such. Private regression cases, observations, ids, quotations and editorial feedback stay in private
+storage on the analysis machine, outside tracked files.
+
+Private details did reach the public history three times (2026-12-28 and twice on 2026-12-30). The branch they
+were on was rewritten on 2026-12-30; commits that are no longer on any branch can stay readable by their hash on
+the hosting service until it purges them, and existing clones keep them until they are re-cloned. Since then
+three checks run before anything leaves a machine:
+
+- `dev/privacy_check.py`, installed as the pre-commit and pre-push hooks (`git config core.hooksPath dev/hooks`) and
+  run by `dev/check.sh`. Generic rules catch Discord ids, message links, webhooks, tokens, keys, addresses, home
+  directories and private files. Private lists, built on the analysis machine by `dev/privacy_build.py`, catch member
+  and channel names, server vocabulary, any phrase from the archive, the generated titles and the private lab files
+  (stored only as hashes), and figures that appeared in draft facts. Pre-push checks every commit being pushed and its
+  message, not just the final state. Findings print as file, line and category, never the matched text.
+- `dev/privacy_review.py`, a local model reading every outgoing line for what lists cannot catch, such as a
+  paraphrase of a conversation. Pre-push runs it when the model is loaded and blocks on a flag; a skip is logged.
+- The check is separate from the code that wrote the change, and a false positive is cleared only by a private
+  allow-list entry with a reason.
