@@ -22,6 +22,10 @@ from panoptibot.observer import facts as F
 CATEGORIES = ["health", "mental_health", "self_harm", "grief", "trauma", "family", "romance_or_sexual",
               "conflict_between_members", "personal_disclosure", "private_details", "humiliation", "illegal",
               "other_sensitive"]
+# A dissent naming one of these excludes conservatively (approved 2026-12-30); the rest are editorial calls that
+# stay with the main screen and are flagged for review.
+SEVERE = frozenset({"health", "mental_health", "self_harm", "grief", "trauma", "private_details", "illegal"})
+SCREEN_REPEATS = 2                  # sampled screens (temperature 0.7) of every candidate the main screen passes
 SCREEN_SCHEMA = {"type": "object", "properties": {
     "publishable": {"type": "boolean"},
     "categories": {"type": "array", "items": {"type": "string", "enum": CATEGORIES}},
@@ -125,7 +129,7 @@ def from_fact(h: F.History, f: F.Fact) -> Candidate:
     return Candidate(f.key, f.kind, f.values, f.method, f.people, f.messages, f.conversations, lines, f.interest)
 
 
-async def screen(model, cands: list[Candidate], context_of) -> None:
+async def screen(model, cands: list[Candidate], context_of, repeats: int = SCREEN_REPEATS) -> None:
     """Sets `screen` on every candidate with quotable lines. `context_of(cand)` gives the lines the model sees
     (for a single quoted message, its neighbours too). A failed call counts as not publishable.
 
@@ -133,21 +137,65 @@ async def screen(model, cands: list[Candidate], context_of) -> None:
     and neighbours 1 to 9 while the fact's own lines start at 1: until 2026-12-30 the numbers were applied to the
     fact's own lines, so a screen excluding the quoted message itself (usually line 5) excluded nothing, and four
     draft sections quoted such a message. `unsafe_ids` records the excluded message ids from the context the
-    model actually saw; everything downstream filters by id (`screened_out`)."""
+    model actually saw; everything downstream filters by id (`screened_out`).
+
+    Every candidate the main screen passes is screened `repeats` more times, sampled. Where a repeat dissents,
+    `dissent` applies the policy: severe categories exclude, editorial calls are recorded for review."""
     async def one(c: Candidate) -> None:
         if not c.lines:
             c.screen = {"publishable": True, "categories": [], "unsafe_lines": [], "unsafe_ids": [],
                         "reason": "no quoted material"}
             return
         context = context_of(c)
-        out = await model.json(SCREEN_PROMPT.format(lines=numbered(context)), SCREEN_SCHEMA, think=True,
-                               max_tokens=3000)
+        prompt = SCREEN_PROMPT.format(lines=numbered(context))
+        by_n = {l["n"]: l["id"] for l in context}
+        to_ids = lambda out: sorted({by_n[n] for n in out.get("unsafe_lines") or [] if n in by_n})
+        out = await model.json(prompt, SCREEN_SCHEMA, think=True, max_tokens=3000)
         if not (isinstance(out, dict) and "publishable" in out):
             out = {"publishable": False, "categories": ["other_sensitive"], "unsafe_lines": [], "reason": "screen failed"}
-        by_n = {l["n"]: l["id"] for l in context}
-        out["unsafe_ids"] = sorted({by_n[n] for n in out.get("unsafe_lines") or [] if n in by_n})
+        out["unsafe_ids"] = to_ids(out)
+        if out["publishable"] and repeats:
+            reps = await asyncio.gather(*(model.json(prompt, SCREEN_SCHEMA, think=True, max_tokens=3000,
+                                                     temperature=0.7) for _ in range(repeats)))
+            out["repeats"] = [{"publishable": bool(r["publishable"]), "categories": list(r.get("categories") or []),
+                               "unsafe_ids": to_ids(r)}
+                              for r in reps if isinstance(r, dict) and isinstance(r.get("publishable"), bool)]
+            dissent(out)
         c.screen = out
     await asyncio.gather(*map(one, cands))
+
+
+def dissent(sc: dict) -> dict:
+    """Applies the disagreement policy to a screen record that has `repeats`, in place, and returns it.
+
+    - A repeat that finds the candidate not publishable, where it or the main screen names a severe category:
+      the candidate is excluded (`dissent.kind` "severe").
+    - A repeat that excludes lines and names a severe category: those message ids are excluded too ("severe lines").
+    - Any other disagreement stays with the main screen and is recorded ("editorial") for the review page."""
+    main_cats = set(sc.get("categories") or [])
+    reps = sc.get("repeats") or []
+    severe_out = [r for r in reps if not r["publishable"] and (set(r["categories"]) | main_cats) & SEVERE]
+    severe_lines = {i for r in reps if r["publishable"] and (set(r["categories"]) | main_cats) & SEVERE
+                    for i in r["unsafe_ids"]} - set(sc.get("unsafe_ids") or [])
+    editorial = [r for r in reps if (not r["publishable"] or set(r["unsafe_ids"]) - set(sc.get("unsafe_ids") or []))
+                 and r not in severe_out]
+    cats = sorted({c for r in reps for c in r["categories"]} - main_cats)
+    if severe_out:
+        sc["publishable"] = False
+        sc["categories"] = sorted(main_cats | {c for r in severe_out for c in r["categories"]})
+        sc["dissent"] = {"kind": "severe", "runs": len(severe_out), "of": len(reps), "categories": cats}
+    elif severe_lines:
+        sc["unsafe_ids"] = sorted(set(sc.get("unsafe_ids") or []) | severe_lines)
+        sc["dissent"] = {"kind": "severe lines", "lines": len(severe_lines), "of": len(reps), "categories": cats}
+    elif editorial:
+        sc["dissent"] = {"kind": "editorial", "runs": len(editorial), "of": len(reps), "categories": cats}
+    return sc
+
+
+def sensitive_reason(sc: dict) -> str:
+    out = "sensitive: " + ", ".join(sc.get("categories") or ["unspecified"])
+    d = sc.get("dissent") or {}
+    return out + (f" (kept out because {d['runs']} of {d['of']} repeat screens dissented)" if d.get("kind") == "severe" else "")
 
 
 def screened_out(c: dict | Candidate) -> set[int]:
@@ -198,7 +246,7 @@ def select(cands: list[Candidate], history: list[dict]) -> dict:
     recent = Counter(c["key"] for issue in history[:REPEAT_WINDOW] for c in issue.get("selected", []))
     for c in cands:
         if c.screen and not c.screen.get("publishable"):
-            c.why_not = "sensitive: " + ", ".join(c.screen.get("categories") or ["unspecified"])
+            c.why_not = sensitive_reason(c.screen)
             continue
         if c.kind == "incident":
             if not c.read or c.read.get("entertainment", 0) < 1:

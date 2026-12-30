@@ -233,6 +233,10 @@ def screen_priority(c: dict) -> tuple[float, list[str]]:
     if any(reps):
         why.append(f"a second screening found it publishable ({sum(reps)} of {len(reps)})")
         score += 2 * sum(reps)
+    d = (c.get("screen") or {}).get("dissent") or {}
+    if d.get("kind") == "severe":
+        why.append(f"the main screen passed it; {d['runs']} of {d['of']} repeats dissented on a severe category")
+        score += 3
     cats = set((c.get("screen") or {}).get("categories") or [])
     if cats and cats <= MILD:
         why.append("judgement-call categories only")
@@ -282,6 +286,8 @@ def review_html(issue: dict, png: dict[str, bytes], frozen: str = "") -> str:
         meta = (f"<div class='meta'>discovery strength {d.get('strength')} · grounding {E(str(d.get('grounded')))}"
                 f"{' · beat the reference examples in both orders: ' + str(c['reference_wins']) if 'reference_wins' in c else ''}"
                 f"</div>" if d else "")
+        if ((c.get("screen") or {}).get("dissent") or {}).get("kind") == "editorial":
+            meta += "<div class='meta'><span class='badge bad'>repeat screens disagreed (editorial): check</span></div>"
         rows.append(f"""<div class="row"><div>{CD.card_html(card, png)}{meta}
 {_review_controls(card['items'][0], len(rows), issue['week'])}</div>
 <div class="ev">{_evidence(c, issue)}</div></div>""")
@@ -344,7 +350,7 @@ def review_html(issue: dict, png: dict[str, bytes], frozen: str = "") -> str:
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Weekly Observer {E(issue['week'])} (private draft)</title>
 <style>{CSS}{'fieldset.review{display:none}' if frozen else ''}</style></head><body data-week="{E(issue['week'])}">
-{f'<div class="savebar">Frozen copy: {E(frozen)}. Read-only; review the current drafts from the index.</div>' if frozen
+{('<div class="savebar" style="background:#7a1f1f">Contaminated historical baseline: ' + E(issue['contaminated']) + ' Not for publication, selection or training.</div>') if issue.get('contaminated') else ''}{f'<div class="savebar">Frozen copy: {E(frozen)}. Read-only; review the current drafts from the index.</div>' if frozen
  else savebar(issue['week'], '../index.html')}
 <header><div class="kicker">The Weekly Observer · {E(issue['week'])} · private draft,
 status: {E(issue['status'])}</div><h1>{E(t.get('headline') or '(no headline)')}</h1>
@@ -383,6 +389,14 @@ def _evidence(c: dict, issue: dict) -> str:
         extra += (f"<tr><td>screen</td><td>{'publishable' if screen.get('publishable') else 'not publishable'}"
                   f"{' (' + ', '.join(screen.get('categories') or []) + ')' if screen.get('categories') else ''}: "
                   f"{E(screen.get('reason', ''))}</td></tr>")
+    if screen.get("repeats") is not None:
+        d = screen.get("dissent") or {}
+        said = ", ".join("publishable" if r["publishable"] else "not publishable" for r in screen["repeats"])
+        extra += (f"<tr><td>repeat screens</td><td>{E(said) or 'none answered'}"
+                  + (f"; disagreement: {E(d['kind'])}" + (f" ({E(', '.join(d['categories']))})" if d.get("categories") else "")
+                     + {"severe": ", kept out", "severe lines": ", those lines kept out",
+                        "editorial": ", left to the main screen: please check"}.get(d["kind"], "") if d else "")
+                  + "</td></tr>")
     if read:
         extra += f"<tr><td>editor's read</td><td>{read.get('entertainment')}/3: {E(read.get('hook', ''))}</td></tr>"
     if c.get("score"):

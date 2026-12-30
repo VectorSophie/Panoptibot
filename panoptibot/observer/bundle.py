@@ -76,11 +76,13 @@ def build(root: Path) -> str:
     entries.append(("s-style", "Style comparison", root / "style_compare.html", "Weekly Observer drafts"))
     shown = CP.compared(root)                          # those are on the comparison page instead
     for v in sorted(p for p in variants.iterdir() if p.is_dir() and p.name not in shown) if variants.is_dir() else []:
-        entries += [(f"v-{v.name}-{w.name}", f"{v.name} {w.name}", w / "review.html", "Variants (read-only)")
+        entries += [(f"v-{v.name}-{w.name}", f"{v.name}{' (contaminated)' if (v / 'contaminated.json').exists() else ''}"
+                     f" {w.name}", w / "review.html", "Variants (read-only)")
                     for w in sorted(v.iterdir()) if (w / "review.html").exists()]
     baselines = root / "baselines"                     # earlier drafts, read-only (the first drafts are in the comparisons)
     for b in sorted(p for p in baselines.iterdir() if p.is_dir() and p.name != CP.ORIGINAL) if baselines.is_dir() else []:
-        entries += [(f"b-{b.name}-{w.name}", f"{b.name} {w.name}", w / "review.html", "Earlier drafts (read-only)")
+        tag = " (contaminated)" if (b / "contaminated.json").exists() else ""
+        entries += [(f"b-{b.name}-{w.name}", f"{b.name}{tag} {w.name}", w / "review.html", "Earlier drafts (read-only)")
                     for w in sorted(b.iterdir()) if (w / "review.html").exists()]
     entries += [(f"r-{n}", label, root / f"{n}.html", "Reports") for n, label in
                 (("lore", "Lore Evolution"), ("chronicle", "Chronicle"), ("atlas", "Culture Atlas"))]

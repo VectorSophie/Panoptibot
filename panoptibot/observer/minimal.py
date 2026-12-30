@@ -263,6 +263,8 @@ async def layout(model, cands: list[dict], h, root: Path, label: str, recent: se
         c["selected"] = c["key"] in chosen_keys | fact_keys
         if c["selected"]:
             c["why_not"] = ""
+        elif c.get("screen") and not c["screen"].get("publishable"):
+            c["why_not"] = ED.sensitive_reason(c["screen"])
         elif c in usable:
             c["why_not"] = "not above the reference examples" if refs else "not picked"
         elif c in convs:

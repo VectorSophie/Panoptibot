@@ -155,7 +155,7 @@ async def _coverage(conn, wk: F.Week, counts: L.Counts) -> str:
 
 async def _build_minimal(conn, model, label, tz, root, h, wk, counts, focal, cands, timings, t0) -> dict:
     from panoptibot.observer import minimal as MN
-    past = history(root, label)
+    past = [i for i in history(root, label) if not i.get("contaminated")]
     recent = {c["key"] for issue in past[:ED.REPEAT_WINDOW] for c in issue.get("selected", [])}
     cdicts = [c.as_dict() for c in cands]
     out = await MN.layout(model, cdicts, h, root, label, recent, sorted(h.names.values()))
@@ -280,6 +280,20 @@ async def refresh_all(conn: psycopg.AsyncConnection, root: Path) -> int:
     return n
 
 
+async def mark_contaminated(conn: psycopg.AsyncConnection, store: Path, reason: str) -> int:
+    """Marks a frozen baseline or variant as a contaminated historical baseline: kept for comparison, never
+    published, never used as selection history, references or training material. Returns the issues marked."""
+    if store.parent.name not in ("baselines", "variants"):
+        raise ValueError("only frozen baselines and variants can be marked contaminated")
+    _write(store / "contaminated.json", json.dumps({"reason": reason, "marked": _now()}, indent=1))
+    n = 0
+    for issue in history(store, "\uffff"):
+        issue["contaminated"] = reason
+        await refresh(conn, store, issue)
+        n += 1
+    return n
+
+
 def snapshot(root: Path, name: str) -> Path:
     """Freeze the current drafts as a reproducible baseline (root/baselines/NAME): their files as they are, plus
     the code version. Later variants are compared with it; privacy withdrawals still apply to it."""
@@ -398,6 +412,8 @@ async def second_opinion(conn, model, root: Path, label: str, h: F.History, repe
 async def approve(conn, root: Path, label: str, who: str) -> dict:
     """Records approval after a final privacy check. Does not post anything."""
     issue = await refresh(conn, root, load_issue(root, label))
+    if issue.get("contaminated") or root.parent.name in ("baselines", "variants"):
+        raise ValueError("a frozen or contaminated copy cannot be approved")
     if any(s.get("withdrawn") for s in issue["text"]["sections"]):
         raise ValueError("a section was withdrawn for privacy since review: review again before approving")
     issue["status"] = "approved"
