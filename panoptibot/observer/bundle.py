@@ -85,9 +85,13 @@ def build(root: Path) -> str:
         entries += [(f"b-{b.name}-{w.name}", f"{b.name}{tag} {w.name}", w / "review.html", "Earlier drafts (read-only)")
                     for w in sorted(b.iterdir()) if (w / "review.html").exists()]
     entries += [(f"r-{n}", label, root / f"{n}.html", "Reports") for n, label in
-                (("lore", "Lore Evolution"), ("chronicle", "Chronicle"), ("atlas", "Culture Atlas"))]
+                (("discoveries", "Discoveries"), ("lore", "Lore Evolution"), ("chronicle", "Chronicle"),
+                 ("atlas", "Culture Atlas"))]
+    seams = sorted((root.parent / "stage1").glob("seams-*.html")) if (root.parent / "stage1").is_dir() else []
     entries += [("a-audit", "Audit probe cases", root.parent / "audit_probe" / "cases.html", "Audit"),
-                ("a-screen", "Screening cases", root / "rank_compare" / "screen_cases.html", "Audit")]
+                ("a-screen", "Screening cases", root / "rank_compare" / "screen_cases.html", "Audit"),
+                ("a-rejected", "Conversations left out", root / "rank_compare" / "rejected.html", "Audit")]
+    entries += [("a-seams", f"Stage 1 seams ({seams[-1].stem[6:]})", seams[-1], "Audit")] if seams else []
     sections, nav, extra_css, group = [], [], [], None
     for pid, label, path, heading in entries:
         if not path.exists():

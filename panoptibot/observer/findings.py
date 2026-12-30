@@ -20,6 +20,7 @@ Families (see experiments/discoveries/README.md for what each measures, its conf
   drift           an expression whose company changed: the words around it early against recently
   prediction      a claim of having called it, linked to the same person's earlier forecast with shared rare words
   spread          an expression adopted by people who had seen it, at a higher rate than by those who had not
+  shift           a member's month against their own earlier months: typical hour, home channel, people replied to
 Nothing here prints or logs text.
 """
 from __future__ import annotations
@@ -662,8 +663,79 @@ def spread(h: F.History, counts: L.Counts, period_of, z: Zipf, min_people: int =
     return out
 
 
+SHIFT_MONTHS, SHIFT_MIN, SHIFT_HOURS = 4, 50, 3.0
+
+
+def shifts(h: F.History) -> list[Finding]:
+    """A member's month against their own earlier months (at least SHIFT_MONTHS of SHIFT_MIN messages): the typical
+    hour moved by SHIFT_HOURS or more and further than any earlier month strayed; a new home channel; more people
+    replied to. Increases and moves only: never a drop in anyone's activity."""
+    acc = defaultdict(lambda: {"hours": [], "channels": Counter(), "reach": set(), "last": None})
+    for m in h.msgs:
+        local = m.at.astimezone(h.tz)
+        a = acc[(m.author, local.strftime("%Y-%m"))]
+        a["hours"].append(local.hour + local.minute / 60)
+        a["channels"][m.channel] += 1
+        p = h.by_id.get(m.reply_to) if m.reply_to else None
+        if p and p.author != m.author:
+            a["reach"].add(p.author)
+        a["last"] = m
+    circ = lambda hs: (math.degrees(math.atan2(sum(math.sin(math.radians(15 * x)) for x in hs),
+                                               sum(math.cos(math.radians(15 * x)) for x in hs))) / 15) % 24
+    dist = lambda a, b: min(abs(a - b), 24 - abs(a - b))
+    by_member = defaultdict(list)
+    for (who, month), a in acc.items():
+        if len(a["hours"]) >= SHIFT_MIN:
+            by_member[who].append((month, a))
+    out = []
+    for who, months in by_member.items():
+        months.sort(key=lambda x: x[0])
+        for i in range(SHIFT_MONTHS, len(months)):
+            month, cur = months[i]
+            past = [a for _, a in months[:i]]
+            pooled = [x for a in past for x in a["hours"]]
+            base, now = circ(pooled), circ(cur["hours"])
+            stray = max(dist(circ(a["hours"]), base) for a in past)
+            d = dist(now, base)
+            name = h.names.get(who, "someone")
+            ev = [cur["last"].id]
+            if d >= SHIFT_HOURS and d > stray:
+                out.append(Finding("shift", f"shift:{who}:{month}:hour", cur["last"].at, [who], ev,
+                                   {"person": name, "month": month, "change": "typical hour",
+                                    "now": f"{int(now):02d}:{int(now % 1 * 60):02d}",
+                                    "before": f"{int(base):02d}:{int(base % 1 * 60):02d}", "hours_moved": round(d, 1)},
+                                   {"earlier_months": len(past), "largest_earlier_stray_hours": round(stray, 1)},
+                                   min(1.0, d / 8), "Circular mean of message times, this month against all earlier "
+                                   "months pooled; kept only when it moved further than any earlier month had.",
+                                   ["one month can reflect a holiday or a schedule change: no reason is implied"]))
+            top, k = cur["channels"].most_common(1)[0]
+            before = Counter()
+            for a in past:
+                before.update(a["channels"])
+            share_now, share_before = k / len(cur["hours"]), before[top] / max(1, sum(before.values()))
+            if share_now >= 0.4 and share_before < 0.15:
+                out.append(Finding("shift", f"shift:{who}:{month}:channel", cur["last"].at, [who], ev,
+                                   {"person": name, "month": month, "change": "home channel",
+                                    "channel": h.channel_name(top), "share_now": round(share_now, 2),
+                                    "share_before": round(share_before, 2)},
+                                   {"earlier_months": len(past)}, min(1.0, share_now - share_before),
+                                   "Share of the member's messages in their busiest channel this month against that "
+                                   "channel's share in all their earlier months."))
+            reach = [len(a["reach"]) for a in past]
+            med = statistics.median(reach)
+            mad = statistics.median(abs(x - med) for x in reach) * 1.4826 or 1.0
+            if (len(cur["reach"]) - med) / mad >= 3 and len(cur["reach"]) >= med + 3:
+                out.append(Finding("shift", f"shift:{who}:{month}:reach", cur["last"].at, [who], ev,
+                                   {"person": name, "month": month, "change": "people replied to",
+                                    "now": len(cur["reach"]), "usual": med},
+                                   {"earlier_months": len(past), "robust_z": round((len(cur["reach"]) - med) / mad, 1)},
+                                   min(1.0, (len(cur["reach"]) - med) / 10),
+                                   "Distinct people the member replied to this month against their earlier months."))
+    return out
+
+
 FAMILIES = ("callback", "resurfaced", "habit", "ritual", "record", "attempt", "repost", "reaction", "drift",
-            "prediction", "spread")
+            "prediction", "spread", "shift")
 
 
 def discover(h: F.History, names: frozenset[str], counts: L.Counts | None = None, period_of=None,
@@ -673,7 +745,7 @@ def discover(h: F.History, names: frozenset[str], counts: L.Counts | None = None
     run = {"callback": lambda: callbacks(h), "resurfaced": lambda: resurfaced(h, z), "habit": lambda: habits(h, names),
            "ritual": lambda: rituals(h, names, z), "record": lambda: records(h), "attempt": lambda: attempts(h, z, names),
            "repost": lambda: reposts(h), "reaction": lambda: reactions(h), "drift": lambda: drift(h, names, z),
-           "prediction": lambda: predictions(h, z, names),
+           "prediction": lambda: predictions(h, z, names), "shift": lambda: shifts(h),
            "spread": lambda: spread(h, counts, period_of, z) if counts is not None else []}
     out = []
     for fam in only:
@@ -685,7 +757,7 @@ def discover(h: F.History, names: frozenset[str], counts: L.Counts | None = None
 
 
 PUBLISHABLE = ("callback", "resurfaced", "habit", "ritual", "record", "attempt", "repost", "prediction", "spread")
-STATE = ("habit", "ritual", "spread", "drift", "reaction")     # standing patterns: reported in the week they appear
+STATE = ("habit", "ritual", "spread", "drift", "reaction")   # shift is keyed by month: an event     # standing patterns: reported in the week they appear
 FINDING_FLOOR = 0.5
 
 
@@ -712,6 +784,8 @@ def for_week(h: F.History, wk: F.Week, names: frozenset[str], counts: L.Counts, 
             continue
         if f.strength < FINDING_FLOOR:
             continue
+        if f.family == "attempt" and not f.values.get("first_success"):
+            continue                       # unanswered calls stay private: listing them could embarrass the caller
         out.append(F.Fact(f.key, "finding", {**f.values, "family": f.family, "comparison": f.comparison}, f.strength,
                           f.method + (" Caveats: " + "; ".join(f.caveats) if f.caveats else ""), f.people, f.messages))
     return out

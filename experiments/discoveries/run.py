@@ -48,6 +48,8 @@ ABOUT = {
     "drift": "An expression whose surrounding words changed between the early and late halves of its uses.",
     "prediction": "A claim of having called it, linked to the same person's earlier forecast.",
     "spread": "An expression adopted by people who had seen it at a higher rate than by people who had not.",
+    "shift": "A member's month against their own earlier months: typical hour, home channel, people replied to. "
+             "Never a drop in activity. Private: not offered to the Observer.",
 }
 
 

@@ -144,6 +144,21 @@ class FindingsTest(unittest.TestCase):
         got = self.fam(b.history(), "prediction")
         self.assertEqual([(f.people, f.values["days"]) for f in got], [([1], 4)])
 
+    def test_shift_hour_and_channel_never_drop(self):
+        b = Builder()
+        for month in range(6):                             # five months of afternoons in general, then nights in other
+            for d in range(25):
+                at = T0 + timedelta(days=30 * month + d)
+                if month < 5:
+                    for k in range(3):
+                        b.add(1, f"afternoon note {k}", at.replace(hour=14 + k))
+                else:
+                    for k in range(3):
+                        b.add(1, f"night note {k}", at.replace(hour=1 + k), channel=2)
+        got = self.fam(b.history(), "shift")
+        self.assertEqual(sorted(f.values["change"] for f in got), ["home channel", "typical hour"])
+        self.assertFalse(any("drop" in f.key or f.values.get("change") == "messages" for f in got))
+
     def test_hypergeom_tail(self):
         self.assertAlmostEqual(FD.hypergeom_sf(0, 10, 3, 4), 1.0)
         self.assertAlmostEqual(FD.hypergeom_sf(3, 10, 3, 3), 1 / 120)
