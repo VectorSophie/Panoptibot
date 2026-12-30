@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -28,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from privacy_check import added_lines, commits  # noqa: E402
 
 CHUNK = 120
+MIN_CHUNK = 15
 PROMPT = """You check text that is about to be published in a PUBLIC code repository. The project analyses one
 private Discord server. Publishing must never reveal anything about that server's real members or conversations.
 
@@ -75,7 +77,7 @@ def main(argv=None) -> int:
     ap.add_argument("diff", nargs="?", help="'-' for a diff on stdin")
     ap.add_argument("--range")
     ap.add_argument("--load", action="store_true", help="allow the request to load the model through llama-swap")
-    ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--workers", type=int, default=3)
     a = ap.parse_args(argv)
     url = os.environ.get("PRIVACY_REVIEW_URL", "")
     model = os.environ.get("PRIVACY_REVIEW_MODEL", "")
@@ -104,19 +106,30 @@ def main(argv=None) -> int:
     chunks = [order[i:i + CHUNK] for i in range(0, len(order), CHUNK)]
     flagged, failed = [], 0
 
-    def run(chunk):
+    def ask(chunk):
         text = "\n".join(f"{i + 1}: {l[:400]}" for i, l in enumerate(chunk))
-        for _ in range(2):
+        for wait in (0, 10, 30):             # llama-swap caps concurrent requests per model; other work may hold them
+            time.sleep(wait)
             try:
                 got = post(url, model, text)
                 if got is not None:
-                    return chunk, got
+                    return got
             except (OSError, ValueError):
                 pass
-        return chunk, None
+        return None
+
+    def run(chunk):
+        """A chunk that gets no usable answer is split in half and asked again, down to MIN_CHUNK lines."""
+        got = ask(chunk)
+        if got is not None:
+            return [(chunk, got)]
+        if len(chunk) <= MIN_CHUNK:
+            return [(chunk, None)]
+        half = len(chunk) // 2
+        return run(chunk[:half]) + run(chunk[half:])
 
     with cf.ThreadPoolExecutor(a.workers) as ex:
-        for chunk, got in ex.map(run, chunks):
+        for chunk, got in (pair for pairs in ex.map(run, chunks) for pair in pairs):
             if got is None:
                 failed += 1
                 continue
