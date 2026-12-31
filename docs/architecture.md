@@ -124,7 +124,9 @@ Settled with the admins; change them only with them.
 
 ## Planned: individual Wrapped
 
-Agreed with the admins on 2026-12-31; not built. Each step of the rollout needs their go-ahead.
+Agreed with the admins on 2026-12-31. Each step of the rollout needs their go-ahead. Built so far: the rows
+(`panoptibot/wrapped/build.py`), the drawing (`panoptibot/wrapped/draw.py`) and the private review copies
+([wrapped_members](../experiments/wrapped_members/README.md)); the table, the nightly step and the command are not.
 
 `/wrapped period:<week|month|year> palette:<amber|blue|green|rose|violet> mode:<dark|light>` shows a member their
 own Wrapped for the last finished period, privately, as one tall image. A period opens once it has ended in the

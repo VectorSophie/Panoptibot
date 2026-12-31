@@ -30,3 +30,11 @@ Colour-blind separation between palettes does not arise, since an image uses one
 
 Inter, with NanumGothic for Hangul, from `/usr/share/fonts`; Noto Sans and DejaVu Sans when those are missing.
 There is no colour emoji font, so unicode emoji in quotes are dropped; custom emoji are drawn from their images.
+
+## Review copies
+
+`review.py` is the first rollout step: it builds every member's latest finished week, month and year with
+`panoptibot/wrapped/build.py`, screens the quotes, and draws each member in every theme into a private folder with
+an index page (`WRAPPED_MEMBERS_DIR`, all files 0600). Nothing is stored in the database and nothing is posted.
+The local model reads each candidate expression once (is it known outside the server?) and screens each quote with
+its neighbours; both are cached. With `--no-screen` every quote is left out.
