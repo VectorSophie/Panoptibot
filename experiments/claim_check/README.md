@@ -1,11 +1,10 @@
 # Claim verification on synthetic cases (bounded experiment)
 
-Started 2026-12-30, while the admins' review marks are outstanding. Human marks are still what measures real
-editorial accuracy; these cases test only whether a checker catches specific kinds of unsupported claim, and their
-results are kept apart from human judgements.
+Does a checker catch specific kinds of unsupported claim? These cases are synthetic, so every label is known by
+construction; they do not measure real editorial accuracy, which needs the admins' marks.
 
-`cases.py` holds ten invented scenarios (short exchanges with times, and counted values; no server content). From
-each, templates make a faithful statement and a perturbed one per kind, so every label is known by construction:
+`cases.py` holds ten invented scenarios (short exchanges with times, and counted values). From each, templates make
+a faithful statement and a perturbed one per kind:
 
 | kind | faithful | perturbed |
 |---|---|---|
@@ -61,6 +60,5 @@ semicolons, colons and joining "and" (1.38 clauses per sentence), every clause c
 The whole-sentence check misses a false claim sitting next to a true one: it answers for the sentence, and the
 true part carries it. Checking clauses fixes the mixed cases at no cost in false alarms here. Temperature 0 is not
 deterministic on this server (batched inference), so single runs move by a case or two. The rules verifier still
-catches numbers only. These are synthetic cases written by the same hand as the checker's prompt, a small set, and
-not evidence of production reliability; human marks stay separate. Next: the clause split before the verifier for
-every generated sentence (the minimal layout writes one or two per issue).
+catches numbers only. These cases were written by the same hand as the checker's prompt, so they are not evidence
+of production reliability. The clause split now runs before the verifier on every generated sentence.

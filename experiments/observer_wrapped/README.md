@@ -1,18 +1,11 @@
 # Observer publication approaches (bounded experiment)
 
-The admins reviewed the blind style comparison on 2026-12-29 and approved none of the eight versions. The plain
-version came closest, but every version kept artificial writing, compressed transcripts and needless narration.
-They asked for the editorial architecture to be investigated, not the style guide again:
-- find the specific observation that makes a conversation worth including before anything is written, and reject
-  candidates without one;
-- consider a modular, Wrapped-like issue (single observations, original exchanges with minimal setup, charts with
-  captions, historical comparisons, cultural developments, statistics, resurfaced messages, the occasional short
-  narrative), where some items need no generated prose at all;
-- stop retelling conversations in order, and use short display labels instead of full names;
-- try substantially different approaches on the same weeks, with matched inputs where claimed.
-
-This experiment does that. Nothing here changes production behaviour: the cards, pages and checks it needed are in
-`panoptibot/observer` (`cards.py`, the formats and model pages in `compare.py`), and publishing stays disabled.
+After the admins' review of the [style comparison](../observer_style/README.md) on 2026-12-29, this experiment
+changed the editorial architecture instead of the style guide: find the specific observation that makes a
+conversation worth including before anything is written, present it as modular cards (exchanges, facts as
+captions, charts) where some need no generated prose, and compare substantially different approaches on the same
+weeks with matched inputs. The cards, pages and checks it needed are in `panoptibot/observer` (`cards.py`, the
+formats and model pages in `compare.py`). The admins chose approach A on 2026-12-30.
 
 ## Input, frozen
 
@@ -54,8 +47,6 @@ Results over the five weeks (254 conversations, 464 calls, 96 model-minutes):
 All 137 cards passed the checks. Prose is asked for as plain text, and members' lines are referenced by number and
 filled in by code, so every quotation is verbatim by construction. Short labels (the first word of a display name
 when no other member's name starts with it) replace full names in what readers see; the evidence keeps full names.
-Of 32 members, 17 already go by one word; of the 15 longer names, 10 get a short label, 4 keep the full name
-because another member's name starts with the same word, and 1 because its first word is too short.
 
 What the structure shows before anyone reads it:
 - B and A are under 100 generated words a week (13 and 64), so an issue without much prose exists: whether it is
@@ -108,18 +99,17 @@ next.
 - A synthetic probe confirms it (invented lines, Qwen4, 20 samples each way): as JSON, 5 of 20 paragraphs were cut
   off and none kept a straight quotation mark; as plain text, none were cut off, with 6 quotation marks each on
   average.
-- W52's 7,345 messages against 6,703: different source snapshots. The original W52 was built on Sunday 27 December
-  at 18:07 KST, six hours before the week ended; 631 messages arrived after. `headlines-v2` was a full rebuild on
-  28 December, not only new headlines, and its candidates differ in every week, so it was never a matched-input
-  comparison.
+- W52's message count differed between versions because of different source snapshots: the original W52 was built
+  six hours before the week ended. `headlines-v2` was a full rebuild on 28 December, not only new headlines, and its
+  candidates differ in every week, so it was never a matched-input comparison.
 - Fixed: `LLM.text` for prose; the verifier fails a paragraph that stops without closing punctuation; the new pages
   hide failed cards and count them; both comparison pages show whether each version shares the original's input;
   `observer build` refuses a week that has not ended.
 
-## After the admins chose approach A (2026-12-30)
+## Approach A in production (2026-12-30)
 
-The admins preferred approach A (minimal) and made it the default direction; it is now `observer build`'s default
-layout (`panoptibot/observer/minimal.py`). The four variants above stay as they were reviewed.
+Approach A is `observer build`'s default layout (`panoptibot/observer/minimal.py`). The four variants above stay as
+they were reviewed.
 
 Captions. The W48 minimal draft called a member's return after several months their first message ever: the templates
 were keyed on a fact's kind, and kind "people" holds a newcomer, a return or a surge. Captions now live in
@@ -128,9 +118,8 @@ audit of every fact candidate in the five weeks found the old templates wrong or
 (shown), a surge (would have read "first message ever"; not selected), four first replies between two members and
 one server milestone (dropped because their fields did not fit), and one `year_ago` whose cited message was the
 first use of a rising term, older than the week (the fact now cites only messages from that week). The archive
-covers the server from its first day (153 of 166 channels have their first archived message within a day of their
-creation, the rest within 30; one five-day gap, in October 2025), so "first" and "in N days" claims are real
-history, limited only by excluded channels and withheld members.
+covers nearly every channel from its creation, with one gap of a few days, so "first" and "in N days" claims are
+real history, limited only by excluded channels and withheld members.
 
 Selection without absolute scores (`rank.py`, the five frozen weeks, 6,880 short calls). Every candidate was shown
 the same way (members' lines, or a fact's caption), with controls: four synthetic mundane exchanges and two dull
@@ -194,12 +183,10 @@ have published it. A reject-on-any-disagreement rule changes none of those. It w
 main screen let through and a repeat did not, and all 12 were selected in the drafts. By the main screen's own
 categories, 8 of them touch a severe area (self-harm, mental health, health, private details, grief, trauma, illegal
 activity) and 4 are editorial judgement calls (humiliation, romance, personal disclosure). Whether any of the 12 is
-a false exclusion needs a person: the draft review pages mark each with a badge ("a second screening said
-not publishable"). Not adopted. Recommended: keep
-out on any dissent only where the main screen names a severe category (8 items in five weeks), and decide editorial
-ones by the main screen with the review marks.
+a false exclusion needs a person: the draft review pages mark each with a badge. The policy adopted the next day
+keeps out on dissent only where a severe category is named (below).
 
-## Reference sensitivity, the screening policy and discoveries (2026-12-30, after the approvals)
+## Reference sensitivity, the screening policy and discoveries (2026-12-30)
 
 The two W51 references are temporary anchors. `refsens.py` reran the production rule on the drafts' usable
 conversations (40, 31, 42, 22 and 43 in W48 to W52) with different reference sets:

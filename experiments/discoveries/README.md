@@ -10,17 +10,15 @@ many findings each would produce by chance.
   and four random ones, with their original messages, a timeline and the statistics, and marks for the admins.
 - `calibrate.py` reruns four families on shuffled copies of the archive (seeded, three repeats).
 
-Every number below is an aggregate. The findings themselves, their messages and the admins' marks stay in private
-storage. No family uses a generative model, and none of these results is a human judgement of interest: that is
-what the marks on the browser page are for.
+Every number below is an aggregate; findings, their messages and the admins' marks stay private. No family uses a
+generative model, and none of these results is a human judgement of interest.
 
 ## Data
 
-The families read the filtered views through `facts.History` (416,887 visible messages on 2026-12-30, from the
-start of the archive, 2025-10-20), so they cover the whole archive, not only the periods with reconstructed
-conversations. Families that would need conversations (links between distant conversations, recurring incidents
-as conversation clusters) wait for stage 1 and 2 coverage; for now distant connections come from replies, links,
-phrases and reposts.
+The families read the filtered views through `facts.History`, so they cover the whole archive, not only the periods
+with reconstructed conversations. Families that would need conversations over the whole archive (links between
+distant conversations, recurring incidents as conversation clusters) wait for older history to be processed; for
+now distant connections come from replies, links, phrases and reposts.
 
 ## Families, 2026-12-30
 

@@ -76,7 +76,7 @@ it, and the prompt invites the judge to assume a gap.
    topical clusters out of continuous sittings, cutting explicit replies.
 2. Change the audit's presentation before it runs again on large conversations: the contiguous window with reply
    links passed both controls here. Until then, mark the 142 proposals obsolete or leave them proposed, and keep
-   coherence audits off backfilled history (see the expansion plan).
+   coherence audits off backfilled history.
 3. Ask a different question of large conversations. Topic changes inside one sitting are real and worth knowing;
    they are subtopics, not separate conversations. The audit's useful job is to find sittings that were glued
    together across a real break (the 9 proposals at a 30-minute silence are the place to look).

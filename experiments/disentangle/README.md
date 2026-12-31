@@ -1,11 +1,9 @@
 # Conversation disentanglement spike
 
-Experimental, not runtime code. This spike asks whether Panoptibot can recover real conversations (non-contiguous,
-interleaved, sometimes overlapping) from a channel's message stream well enough to make conversations, not
-time-sliced episodes, the base analytical unit. Nothing here is imported by `panoptibot/`.
-
-This file is the single living record of the spike: setup, methods, results and decisions. Results are only those
-actually measured; anything not yet run says so.
+Can Panoptibot recover real conversations (non-contiguous, interleaved, sometimes overlapping) from a channel's
+message stream well enough to make them, rather than time-sliced episodes, the base analytical unit? Complete as a
+spike on 2026-12-16; the production design starts from it ([architecture](../../docs/architecture.md#conversations)).
+Nothing here is imported by `panoptibot/`.
 
 ## Privacy
 
@@ -54,8 +52,12 @@ python graph.py ensemble-eval && python graph.py build && python titles.py && py
 python annotate.py --sample sample1 --start 200 --count 120 --annotator <name> --mode blind
 ```
 
-Set `PB_LAB` (lab root) and `PB_LLM_ENDPOINT` (llama-swap URL) for the host. The LLM endpoint and models are
-shared with other work on the GPU host, so the LLM runs respect gpuq.
+The Discord part also needs `pick_windows.py` (window choice, counts only), `retrieval.py pairs/collect`,
+`llm_dla.py ... [--retrieve]` on `discord` and `discord-masked`, `analysis.py masked`, `convmem.py prep/eval`,
+`oracle.py` and `oracle.py diagnose`, `judge.py validate/discord/agree` and `features.py prep`.
+
+Set `PB_LAB` (lab root) and `PB_LLM_ENDPOINT` (llama-swap URL). The LLM endpoint is shared with other work on the
+GPU host, so the LLM runs respect gpuq.
 
 ## Models and configuration of record
 
@@ -205,7 +207,6 @@ not accuracy. Agreement between methods and every recovered conversation are in 
   GLM 67.9, Qwen4 vs ranker 47.0, GLM vs ranker 51.1. Two different LLMs agreeing makes a genuinely long conversation
   more likely than single-model snowballing, but both could share the bias.
 - Sample2 (90 messages) is 4 conversations under Qwen4 thinking.
-- Topic names, titles and examples stay in the private report, because this repository is public.
 - Sample3 (cross-session). Qwen4 thinking finds 40 conversations; 8 span more than one activity session and 1
   resumes across an overnight gap. The ensemble finds 42, with 10 and 3. The largest are 356, 247 and 230 messages,
   so very long conversations recur on a second sample. Agreement with the ranker is ARI 47, the same as on sample1.
@@ -220,12 +221,10 @@ not accuracy. Agreement between methods and every recovered conversation are in 
   The LLM sees only the dialogues active in the last 40 messages, so it cannot attach a message to a conversation
   from hours earlier. The explicit-reply override in the ensemble is therefore required, not optional. Resumption
   without an explicit reply is represented by `continues` relations (13 in sample3 under the ensemble), not merges.
-- Cost at server volume. Over the last 30 days the server averaged 920 messages a day (median 872, busiest day
-  1,742), and one channel carries 64%. Qwen4 thinking processed sample3 at 1,530 calls in 1,450 s (0.95 s per
-  message, sequential within a channel; 4,355 prompt and 154 completion tokens per call, no retries). The busiest
-  day's main channel is therefore about 18 minutes on one GPU; other channels run in parallel. The reranker scores
-  about 56 pairs/s with 8 pairs per message, about 4 minutes for a busiest day. Titles for 289 conversations took
-  330 s. A nightly batch fits in well under an hour of one GPU.
+- Cost. Qwen4 thinking processed sample3 at 1,530 calls in 1,450 s (0.95 s per message, sequential within a
+  channel; 4,355 prompt and 154 completion tokens per call, no retries). The reranker scores about 56 pairs/s with 8
+  pairs per message. Titles for 289 conversations took 330 s. At the server's volume a nightly batch fits in well
+  under an hour of one GPU.
 
 ## Results (2026-12-16): implicit links, long-range recovery, conversational memory
 
@@ -453,8 +452,8 @@ pool (top 3 to 5 conversations), not the largest one that fits the prompt.
 | conversation-level generators (participant, temporal, centroid, learned) | CPU, reuses the message embeddings | under 1 ms |
 | ranker + reranker for reply edges | 65,583 pairs in 1,264 s | 0.15 s |
 
-At the server's busiest day (1,742 messages), retrieval-augmented Qwen4 is about 28 minutes on one GPU, the
-reranker paths about 4 minutes each. Everything fits a nightly batch.
+On the server's busiest day, retrieval-augmented Qwen4 needs under half an hour of one GPU and each reranker path a
+few minutes, so everything fits a nightly batch.
 
 ### Architecture recommendation
 
@@ -473,8 +472,8 @@ Components that earn their place, by measured evidence:
    recency beat it, so the Discord path should not use it without refitting). In the oracle probe on IRC this
    assigned 33 of 50 history-needing targets correctly (oracle ceiling 34) against 24 for the message-level
    retrieval used in the retrieval-augmented runs, which already lifted long-range recovery from 20 to 60% at no
-   false-merge cost. On Discord it is cheap insurance with no measured gain on hidden replies. Replacing the message-level retrieval in `llm_dla.py` with this ranker is the
-   next build step; it has been probed but not run end to end.
+   false-merge cost. On Discord it is cheap insurance with no measured gain on hidden replies. It was probed here
+   but not run end to end in `llm_dla.py`.
 4. Qwen3-Embedding (4B, or 0.6B which tied on ranker features) for recall, centroids, relations and subtopics.
 5. Leiden subtopics and `continues`/`related_topic` relations for navigation inside and between large
    conversations. Large conversations are kept when the judge and size evidence support them.
@@ -508,32 +507,12 @@ rendered with real examples only in the private report. Each uses a different sl
 | Culture Atlas | conversations across samples, participants, first messages | recurring topics as cross-sample clusters, a person by topic table, and who starts conversations |
 | Weekly Observer | the period's largest conversations (titles, descriptions, participants, sittings) and its Lore terms | a digest per multi-day sample written by the local LLM, one paragraph per conversation, naming who carried it |
 
-The report ends with one conversation followed through all six views. In this run: 3 recall probes (from the private
-probe file), 35 Chronicle captions, 5 Weekly Observer issues, and the coherence judge's verdict and candidate split
-points on each of the 48 audited conversations.
-
-## Status and next steps
-
-- Done: benchmark reproduction and metric validation; structural controls; three embedding models; reranker with
-  two instructions; DLA+SC with Qwen4 (with and without thinking), GLM-5.3 and Qwen3-32B; ensembles; retrieval
-  context measure; explicit vs implicit evaluation on IRC gold and hidden Discord replies; retrieval-augmented DLA;
-  the oracle probe; the conversational memory study; size, coherence (two judges) and splitting; seven Discord
-  samples (three natural, four long-range challenge windows); the six feature views in the private report.
-- Recommended architecture: see "Architecture recommendation" above.
-- Status: complete as a spike (2026-12-16). The production design starts from the
-  analysis core roadmap (now in [architecture](../../docs/architecture.md#conversations)).
-- Blind human labels, the only Discord ground truth for false merges and fragmentation: prepared 2026-12-17, not
-  yet labelled. See "Blind labelling exercise" below.
-- Reproducing the Discord part: `pick_windows.py` (window choice, counts only), `data.py fetch` on each samples file,
-  then `encode.py embed`, `retrieval.py pairs/collect`, `linkmodel.py stage1/stage2`, `llm_dla.py ... [--retrieve]`
-  on `discord` and `discord-masked`, `graph.py build`, `analysis.py masked`, `convmem.py prep/eval`, `oracle.py` and `oracle.py diagnose`,
-  `judge.py validate/discord/agree`, `titles.py`, `features.py prep`, `report.py`.
+The report ends with one conversation followed through all six views.
 
 ## Blind labelling exercise (prepared 2026-12-17, not yet labelled)
 
-The admins label 120 messages (two stretches of 60, each with 30 messages of context before it) without seeing any
-model output. This is spec 2's human evaluation. It is scored when labels exist, and implementation does not wait
-for it.
+Blind human labels are the only Discord ground truth for false merges and fragmentation. The admins label 120
+messages (two stretches of 60, each with 30 messages of context before it) without seeing any model output.
 
 `label_windows.py` chose the stretches from the Qwen4 thinking run's partition (counts only):
 
@@ -554,18 +533,17 @@ ssh -L 8765:127.0.0.1:8765 <gpu-host>          # then open http://127.0.0.1:8765
 ```
 
 For each target message, the labeller picks the earlier message or messages it continues, marks it as starting a new
-conversation or as ambient, and marks uncertain cases. A stretch takes about 20 to 30 minutes, which is an estimate,
-not a measurement. Labels are saved to `private/labels.<name>.json` (mode 0600). Two annotators labelling
+conversation or as ambient, and marks uncertain cases. A stretch should take 20 to 30 minutes (an estimate). Labels are saved to `private/labels.<name>.json` (mode 0600). Two annotators labelling
 independently give inter-annotator agreement.
 
 Scoring: `report.py` section 2b scores every method on blind labels only (link F, VI with merge and split, 1-1, EM
-F1, interrupted kept, singletons) and adds agreement when two annotators labelled the same messages. Once the stage
-2 pipeline exists, it is scored on the same labels. Metrics are copied here, and examples stay in the private report.
+F1, interrupted kept, singletons), production included, and adds agreement when two annotators labelled the same
+messages. Metrics are copied here, and examples stay in the private report.
 
 ## Production report (`prod_report.py`, 2026-12-17)
 
 `prod_report.py` reads the production analysis tables through the GPU-host role and writes
-`private/production.html` (mode 0600), the place to look at what the production graph understands. It shows:
+`private/production.html` (mode 0600). It prints counts only and shows:
 
 - conversations by channel, with titles, descriptions, members and subtopics;
 - explicit reply edges, including any between conversations;
@@ -575,8 +553,6 @@ F1, interrupted kept, singletons) and adds agreement when two annotators labelle
 - examples of the largest conversations, of fragmentation (adjacent conversations with shared people under 30
   minutes apart) and of ambiguous assignments (flagged, or joined from memory);
 - audits and corrections.
-
-It prints counts only.
 
 ```bash
 cd <lab>/code && PYTHONPATH=<checkout> .venv/bin/python prod_report.py    # on the GPU host
