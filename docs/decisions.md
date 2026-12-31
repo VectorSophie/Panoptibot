@@ -36,7 +36,7 @@ Last updated 2026-12-31.
 | 2026-12-30 | Analytical discovery as the main development objective, with evaluation, a private browser and integration as optional families | twelve families in `findings.py`, nulls for four, a private browser in the bundle, the publishable families offered to the minimal Observer ([discoveries](../experiments/discoveries/README.md)) |
 | 2026-12-31 | A 2026 Wrapped special edition, built quickly from existing infrastructure, reviewed privately | done as a private draft ([wrapped_2026](../experiments/wrapped_2026/README.md)); the provisional edition was posted to the admin channel on the admin's request (pings off, marked as a preview); public posting awaits the admins |
 | 2026-12-31 | A wrapped channel for Wrapped posts | recorded in the bot's configuration as `WRAPPED_CHANNEL_ID`; nothing posts there until the admins approve it |
-| 2026-12-31 | Individual Wrapped as `/wrapped` (latest week, month or year; screened quotes of the member's own messages; a Share button to the wrapped channel; palettes and light or dark) | designed ([spec](superpowers/specs/2026-12-31-individual-wrapped-design.md)); each rollout step (review copy, admin-only, members, Share) needs the admins' go-ahead |
+| 2026-12-31 | Individual Wrapped as `/wrapped` (latest week, month or year; screened quotes of the member's own messages; a Share button to the wrapped channel; palettes and light or dark) | designed (spec); each rollout step (review copy, admin-only, members, Share) needs the admins' go-ahead |
 
 ## Decisions still needed
 
@@ -45,7 +45,7 @@ Last updated 2026-12-31.
 | Apply the Timeshift exclusion (needs root; the two commands are below) | yes, before stage 2 | expansion stage 2 headroom |
 | Stage 2 (July to September 2026) | only after stage 1's report and a review of the reconciliation at its seams | Observer for those weeks |
 | Whether to rewrite the history shared with `master` and the branches made from it (reviewed privately) | your call: it rewrites every branch and the default branch, so every clone must be replaced | nothing technical |
-| Training on Discord content ([model program proposals](superpowers/plans/2026-12-27-model-program-proposals.md), section 2) | option 2, after you review the updated proposals | every learned model |
+| Training on Discord content ([research](research.md#how-the-models-are-used)) | option 2, after you review the updated proposals | every learned model |
 | Publishing any Observer issue | not before the review below | all public posting |
 
 Timeshift exclusion, to be run by the owner (root; it backs the config up first and excludes only the two
@@ -76,8 +76,8 @@ Storage, first investigated 2026-12-28 (nothing deleted then):
 
 | review | what it gives | status |
 |---|---|---|
-| The five draft issues, through their review pages or the offline document (`review-bundle.html`, one file with every page; `notes` imports its single save) | the first reference labels for selection, interestingness, the screen, the narrator, interpretation and missing material | started by the admins 2026-12-28. Feedback so far: all five headlines follow one three-part list formula, W49 and W50 most alike (2026-12-28); the writing as a whole is AI-shaped, overproduced and too long (2026-12-29, recorded in the [spec](superpowers/specs/2026-12-27-weekly-observer-design.md#6-review-of-the-pipeline-2026-12-28)). No notes imported yet |
-| Style comparison (in the bundle: per week, eight versions of the same material under shuffled letters, with the key folded away) | which writing approach goes into production, and the first labels for the narrator | reviewed 2026-12-29: none approved, plain the closest start (recorded in the [spec](superpowers/specs/2026-12-27-weekly-observer-design.md#6-review-of-the-pipeline-2026-12-28)); marks not imported |
+| The five draft issues, through their review pages or the offline document (`review-bundle.html`, one file with every page; `notes` imports its single save) | the first reference labels for selection, interestingness, the screen, the narrator, interpretation and missing material | started by the admins 2026-12-28. Their feedback (2026-12-28 and 2026-12-29) led to the editorial changes in the [devlog](devlog.md). No notes imported yet |
+| Style comparison (in the bundle: per week, eight versions of the same material under shuffled letters, with the key folded away) | which writing approach goes into production, and the first labels for the narrator | reviewed 2026-12-29: none approved, plain the closest start (recorded in the spec); marks not imported |
 | Formats comparison (in the bundle: per week, the original and four card-based approaches, blind, each also shown as Discord messages) | which publication approach to develop, and whether an issue with little generated prose works | reviewed 2026-12-30: approach A chosen as the default direction; marks not imported |
 | The next issues (W48 to W52 rebuilt in the minimal layout; marks on each card, the left-out list and the issue as a whole) | whether the reference-example selection picks what you would, which becomes the preference labels and more reference examples | built 2026-12-30, waiting |
 | Screening cases page (in the bundle, Audit: your three cases and the five other draft sections the leak check flagged) | whether the local model's reading of a leak is right | waiting |

@@ -1,12 +1,14 @@
 # CLAUDE.md
 
-Panoptibot: a self-hosted cultural observatory and collective memory for one Discord server. 2.0 foundation is implemented
-on `master` and deployed (2026-12-10), with the watchdog and backup mirror on the GPU host. The v1 code has been retired (it remains in git history).
+Panoptibot: a self-hosted cultural observatory and collective memory for one Discord server. Deployed since
+2026-12-10 on the bot host, with the nightly analysis, watchdog and backup mirror on the GPU host.
 
-- Map: [docs/architecture.md](docs/architecture.md). State and history: [README](README.md#status),
-  [docs/devlog.md](docs/devlog.md). Docs index: [docs/README.md](docs/README.md).
-- Specs and plans: `docs/superpowers/` (1 Foundation, 2 Analysis core, 3 Public surface). Decisions there are
-  settled; don't reopen them without the user.
+- Docs: [architecture](docs/architecture.md) (design and settled decisions; don't reopen them without the user),
+  [operations](docs/operations.md), [privacy](docs/privacy.md), [evaluation](docs/evaluation.md),
+  [research](docs/research.md), [decisions](docs/decisions.md) (approvals), [devlog](docs/devlog.md) (history).
+  State: [README](README.md#status).
+- New designs go into the topical doc they belong to (a "Planned" section of architecture.md), not into dated
+  spec or plan files.
 
 ## Commands
 
@@ -18,7 +20,7 @@ uv run panoptibot-doctor           # logs dir, scope.toml, database
 uv run panoptibot                  # the bot
 uv run panoptibot-watchdog         # runs on the GPU host, not the bot host
 uv run panoptibot-analysis check   # GPU host: analysis role privileges, Qdrant, LLM endpoint (env in .env.analysis)
-uv run --extra analysis panoptibot-analysis nightly|backfill|rebuild|audit|serve-embed|stats   # GPU host (spec 2)
+uv run --extra analysis panoptibot-analysis nightly|backfill|rebuild|audit|serve-embed|stats   # GPU host
 uv run --extra analysis panoptibot-analysis observer build --week 2026-W52 | lore [--classify] | chronicle | atlas   # private drafts
 uv run --extra analysis panoptibot-analysis notes --file review-notes-2026-W52.json --who NAME   # any review page's file
 uv run --extra analysis panoptibot-analysis observer snapshot --name N | second-opinion --week W | build --variant N --week W
@@ -37,7 +39,8 @@ dev/check.sh                       # tests, compile, entry points, build, doc li
   `git config core.hooksPath dev/hooks`); see [docs/privacy.md](docs/privacy.md#this-repository-is-public).
 - Never commit runtime state, data or weights: `.env`, `logs/`, `models/`, Discord exports, backups, checkpoints.
   The sdist is an allowlist in `pyproject.toml`; extend it deliberately.
-- Docs: say what is implemented, experimental or planned, and never present a mockup, a synthetic example or an
+- Docs: write for a reader who uses the product, not for the project's internals (no stage or spec
+  numbers). Say what is implemented, experimental or planned, and never present a mockup, a synthetic example or an
   unmeasured number as real. Synthetic examples are labelled as such.
 - Writing style: plain prose, no em dashes, no decorative emoji, little bold.
 - When a change alters behaviour or status, update the README status table and add to `docs/devlog.md`.

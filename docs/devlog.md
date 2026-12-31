@@ -1,7 +1,8 @@
 # devlog
 
 One file, newest at the bottom. Decisions, things tried and dropped, and what happened. The current design lives
-in the [specs](superpowers/specs/) and the current state in the [README](../README.md#status); this is the history.
+in [architecture](architecture.md) and the current state in the [README](../README.md#status); this is the history.
+The specs and plans it mentions were folded into the topical docs on 2026-12-31 and remain in git history.
 
 ## 2026-03, v1: an activity graph
 
@@ -55,7 +56,7 @@ was something members looked at. Decided:
 ## 2026-12-09, repository cleanup
 
 Before starting the plan, brought the repository in line with the other renewed projects: a README that says what
-the bot is and what actually runs, a [docs index](README.md), this devlog, [architecture](architecture.md) and
+the bot is and what actually runs, a docs index, this devlog, [architecture](architecture.md) and
 [privacy](privacy.md) pages, and `dev/check.sh` for every check. Untracked CatBoost training output that had been
 committed, moved the logo to `assets/brand/`, and made the source package an explicit allowlist after finding it
 picked up local agent settings. No behaviour changed. The v1 code, `FEATURE_PLAN.md` and the migration guide are
@@ -205,7 +206,7 @@ Spec 2 pivoted from time-sliced episodes to conversations as the base unit, deci
   words, never naming whom it answers). Explicit reply edges are therefore kept as observations in their own right,
   independent of membership, and distance alone does not decide whether a long-range reply merges or links two
   conversations.
-- The spike is complete. The [analysis core roadmap](superpowers/plans/2026-12-16-analysis-core-roadmap.md) (proposed)
+- The spike is complete. The analysis core roadmap (proposed)
   orders the transition: the shared conversation graph and its revisable analytical state first, then the features
   one at a time after the admins review the private report.
 - A private report renders Recall, Catch-up, Chronicle, Lore Evolution, Culture Atlas and the Weekly Observer from
@@ -220,7 +221,7 @@ Spec 2 pivoted from time-sliced episodes to conversations as the base unit, deci
   - structured evidence kept, with short-lived one-line reasons and no thinking traces;
   - a blind labelling exercise of about 120 messages, prepared but not blocking.
 
-  [Spec 2](superpowers/specs/2026-12-17-panoptibot-2-analysis-core-design.md) records the decisions and the design,
+  Spec 2 records the decisions and the design,
   in four stages ending with admin `/recall`.
 - Stage 1, implemented and tested against a scratch Postgres (121 tests), not deployed:
   - Migration 003 adds the `analysis` schema and the `reply_links` and `thread_starts` views. No analysis table
@@ -408,7 +409,7 @@ Reliability fixes, deployed:
 
 Migration 007, deployed: `v_channels` (names of in-scope channels) for the analysis and ML roles.
 
-The Weekly Observer, private drafts ([design](superpowers/specs/2026-12-27-weekly-observer-design.md),
+The Weekly Observer, private drafts (design,
 `panoptibot/observer/`):
 
 - Deterministic facts, the local sensitivity screen, the entertainment read, provisional selection, a narrator held
@@ -476,7 +477,7 @@ model (paraphrased gist with no copied 4-word phrase, fragment, who and when), r
 
 The W52 rebuild, after the writer fallback, passes 10 of 10 sections.
 
-Model program: [proposals](superpowers/plans/2026-12-27-model-program-proposals.md). Training on Discord content
+Model program: proposals. Training on Discord content
 still needs the admins' decision (roadmap principle 7).
 
 Mistake: while checking the first issue, a stats script printed a verifier problem message that contained a
@@ -500,19 +501,19 @@ sitting: 3 and 4 of 60). None of the proposals were accepted. The probe recommen
 coherence audits on backfilled history, and a deterministic sitting layer beside the partition, among overlapping
 structures (sitting, conversation, subtopic, historical thread, event).
 
-Historical expansion: a [staged plan](superpowers/plans/2026-12-28-historical-expansion.md) from measured runs
+Historical expansion: a staged plan from measured runs
 (2,300 to 2,550 messages an hour uncontended; one channel holds half of the 378,617 unprocessed messages and is
 assigned sequentially; about 60 to 100 nights at the current budget; Qdrant about +4.5 GB on a bot host with 19 GB
 free). Phase B can only start at a channel's oldest message today, so stages need a bounded `--from`. Not started.
 
-The editorial pipeline ([design, section 6](superpowers/specs/2026-12-27-weekly-observer-design.md#6-review-of-the-pipeline-2026-12-28)):
+The editorial pipeline (design, section 6):
 nine items come from fixed budgets (4 incidents, 5 facts) that always fill; lengths come from the prompt. The
 checker verifies numbers in digits, double-quoted lines, display names and style, not claims about relationships,
 causes, history or totals (81 of 254 sentences contain nothing it examines). W48's short whole-issue reply (3 of 10
 items) did not reproduce in eight repeats, but two of eight thinking replies hit the 12,000-token cap, now 24,000,
 and each whole-issue call now records its finish reason and section counts.
 
-The reports ([design, section 7](superpowers/specs/2026-12-27-weekly-observer-design.md#7-analytical-reports-limits-and-changes-2026-12-28)):
+The reports (design, section 7):
 - Lore: origin evidence per expression and the local model's reading of whether it is known outside the server
   (490 of 1,077 read as internet slang, 266 unknown to it); adoption order replaced by an exposure test (2.6 times
   the adoption rate when exposed, observational).
@@ -724,3 +725,12 @@ after the cutoff is the same command, which screens the year's last messages and
 
 Marks saved from the bundle's Discoveries page now import with `notes` (page "discoveries", kind "discovery"), and
 each discovery run prunes marks on findings that no longer exist in the views.
+
+## 2026-12-31, the docs as a product
+
+The dated specs and plans (about 300 KB, including a foundation plan that had long been carried out) were folded
+into topical docs, as in the owner's other repositories: architecture (design, settled decisions, and planned
+work such as individual Wrapped), operations (the runbook without its history), evaluation (what was measured),
+research (what was explored, what failed, what is open), with privacy, decisions and this devlog unchanged in
+purpose. The README now describes what Panoptibot does for a server instead of its version and stage numbers. The
+logo was redrawn as an SVG, tilted, with a dark variant. The removed files remain in git history.

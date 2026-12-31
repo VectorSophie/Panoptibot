@@ -521,7 +521,7 @@ points on each of the 48 audited conversations.
   samples (three natural, four long-range challenge windows); the six feature views in the private report.
 - Recommended architecture: see "Architecture recommendation" above.
 - Status: complete as a spike (2026-12-16). The production design starts from the
-  [analysis core roadmap](../../docs/superpowers/plans/2026-12-16-analysis-core-roadmap.md).
+  analysis core roadmap (now in [architecture](../../docs/architecture.md#conversations)).
 - Blind human labels, the only Discord ground truth for false merges and fragmentation: prepared 2026-12-17, not
   yet labelled. See "Blind labelling exercise" below.
 - Reproducing the Discord part: `pick_windows.py` (window choice, counts only), `data.py fetch` on each samples file,

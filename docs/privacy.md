@@ -1,20 +1,13 @@
 # Privacy
 
-What Panoptibot keeps about the server and its members, written for members. The binding version is
-[spec 1, section 7](superpowers/specs/2026-12-09-panoptibot-2-foundation-design.md#7-data-scope-and-privacy-the-gate);
-once 2.0 runs, `/privacy show` prints the live policy from `scope.toml`.
+What Panoptibot keeps about the server and its members, written for members. `/privacy show` prints the live policy from the
+server's scope; [architecture](architecture.md#privacy-enforced-in-one-place) explains how it is enforced.
 
-## Today (v1)
+## What is kept
 
-v1 is down and stores nothing new. While it ran, it kept message metadata (author, channel, time, length, emoji,
-replies, mentions, reactions) in a Neo4j graph, extracted words and phrases into daily log files, and approximate
-online sessions from presence updates. It stored message text only for members who switched on Copycat history.
-Logs were deleted after 30 days.
-
-## 2.0 (live since 2026-12-10)
-
-The gate and the filtered views described here have applied to real data since 2026-12-10, when the bot was
-deployed and the admins' approved scope opened the gate.
+The gate and the filtered views described here have applied since 2026-12-10, when the admins' approved scope
+opened the gate. The first version of the bot (retired in 2026) kept metadata in a graph database and phrase logs
+that expired after 30 days; nothing from it is used.
 
 **Collected**, only in the channels listed in `scope.toml`: messages, edits, deletions, reactions, replies,
 mentions, attachment metadata (files are not downloaded), and channel and member metadata.
@@ -37,7 +30,7 @@ untrained; it is replaced at the next retrain.
 
 **Deleted messages** are removed within one weekly verify cycle, or immediately if the bot sees the delete.
 
-**Derived data** (spec 2, in use since 2026-12-17). Panoptibot groups messages into conversations and keeps titles,
+**Derived data** (in use since 2026-12-17). Panoptibot groups messages into conversations and keeps titles,
 short descriptions and search vectors made from them. These follow the messages they came from: when a message is
 deleted, withheld after an opt-out, or its channel leaves scope, its derived rows are removed in the same database
 transaction that purges its text, the titles and model explanations of its conversation are cleared, and its search

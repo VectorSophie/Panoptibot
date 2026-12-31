@@ -643,8 +643,8 @@ def main() -> None:
     sub.add_parser("atlas")
     args = ap.parse_args()
     if args.command == "backfill" and args.phases == "ab" and not args.from_date:
-        ap.error("phase B runs in stages: give --from DATE (the staged plan, docs/superpowers/plans/"
-                 "2026-12-28-historical-expansion.md); there is no unbounded archive run")
+        ap.error("phase B runs in stages: give --from DATE (an approved stage, see docs/operations.md); "
+                 "there is no unbounded archive run")
     if args.command == "serve-embed":
         from panoptibot.analysis.embed import serve
 
