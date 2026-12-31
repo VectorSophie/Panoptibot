@@ -69,8 +69,9 @@ Every night the GPU host turns new messages into conversations, the unit everyth
   in approved stages within a fixed nightly budget, through gpuq so other people's GPU work comes first.
 
 `/recall` embeds the question on the GPU host, searches Qdrant within any names and dates in the question, groups
-hits by conversation and quotes members live from the views. When the local model is free it reranks the
-candidates; when it is busy, the search order stands.
+hits by conversation and quotes members live from the views. A small cross-encoder (gte) orders the top 100 on
+the GPU host's CPU, and when the local model is free it marks gte's best 30; when gte or the host is unavailable,
+the search order stands.
 
 ## What it makes
 

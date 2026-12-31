@@ -752,3 +752,10 @@ trained yet.
 
 A timer rebuilt the public edition at 21:50 KST from cached screens and posted its ten messages to the wrapped
 channel at 22:00, pings off. Its figures say they run to 21:50 on 31 December, so nothing claims the full year.
+
+## 2026-12-31, a small reranker in front of the large one
+
+`/recall` now widens its candidates to 100 and has gte-multilingual-reranker order them on the GPU host's CPU,
+before the local model marks the best 30 when it is free. With the model out, gte's order stands instead of the
+search order, so most questions are reranked at any hour. Reading the passages one conversation at a time took
+longer than gte itself; they are now read in one query.

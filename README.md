@@ -50,7 +50,7 @@ member who opts out is removed from everything, including what the bot has alrea
 |---|---|
 | Keeping the history | Live. Every message, edit, reaction and member event in the agreed channels, repaired from Discord's own history after any downtime. Watchdog alerts and nightly backups. |
 | Conversations | Live, nightly. The last 30 days are reconstructed every night; older history is being added in stages. |
-| `/recall` | Live for admins, with reranking by a local model when it is free. |
+| `/recall` | Live for admins, reranked by a small model on every question and by a local model when it is free. |
 | The Weekly Observer | Private drafts under the admins' review. Nothing is posted yet. |
 | 2026 Wrapped | Posted to the wrapped channel on 31 December 2026 at 22:00 KST. |
 | `/wrapped` for members | Being built: rows and drawing done; private review copies of every member come first ([architecture](docs/architecture.md#planned-individual-wrapped)). |

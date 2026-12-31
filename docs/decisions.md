@@ -39,6 +39,7 @@ Last updated 2026-12-31.
 | 2026-12-31 | Individual Wrapped as `/wrapped` (latest week, month or year; screened quotes of the member's own messages; a Share button to the wrapped channel; palettes and light or dark) | designed (spec); each rollout step (review copy, admin-only, members, Share) needs the admins' go-ahead |
 | 2026-12-31 | Rewrite the history shared with `master`, every branch | done: two member display names in old test fixtures, a game name that is also a channel name, a Discord id in an old plan and some old fixture and stopword words were replaced with `[removed]` in every commit; all four branches force-pushed with leases on the old tips; verified from a fresh clone (every branch tip's tree unchanged, the full history passes the privacy check); the three clones reset. Recovery bundle in private storage on both machines. GitHub keeps the old commits readable by hash until it purges them on request |
 | 2026-12-31 | Training on derived labels (option 2 in [research](research.md#how-the-models-are-used)) | allowed, per model: Discord content may be model input during training on the GPU host; weights stay there, are never shared, and are retrained on a schedule so that deleted messages and opted-out members drop out. Nothing is trained yet: the first candidate, a sensitivity classifier, needs the admins' review of screen decisions as its labels |
+| 2026-12-31 | gte-multilingual-reranker as the first `/recall` reranking stage | deployed: gte orders up to 100 candidates on the GPU host's CPU and the local model marks its top 30 when free; with the model out, gte's order stands. On the CPU because every GPU there is reserved through gpuq. Measured through the production path ([evaluation](evaluation.md#recall)). Rollback: remove the `gte.conf` drop-in of the query service (gte off), or move the service checkout and the bot image back together (the reply format changed) |
 
 ## Decisions still needed
 
@@ -98,7 +99,7 @@ judgments, separately from review notes.
   real text: the same marks (its synthetic evaluation is done).
 - Measuring the screen and changing its strictness: the screened-out review.
 - The Lore threshold and the expression classifier: the Lore review.
-- Retrieval: real `/recall` questions, and the reranker download above.
+- Retrieval: real `/recall` questions.
 - Significance forecasting (proposal 3.3): expansion stages, then training authorisation.
 - Retrospective issues for older weeks (mandate phase D): expansion coverage of those weeks.
 - Stage 2: stage 1's report (after its remaining nights) and your decision.

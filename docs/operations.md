@@ -129,6 +129,12 @@ systemctl --user enable --now panoptibot-analysis.timer panoptibot-embed.service
 - The embedding service runs on the CPU, loads its model on the first query and unloads it after 20 idle minutes.
   It listens on loopback; the bot reaches it through the `embed-tunnel` compose service (profile `recall`, with
   `GPU_SSH`, `EMBED_URL` and `EMBED_TOKEN` in the bot's `.env`).
+- `/recall` reranking is set in drop-ins for `panoptibot-embed.service`: `rerank.conf` (`RERANK_SERVE=1`,
+  `RERANK_METRICS_URL`) lets the local model mark candidates when it is free, and `gte.conf`
+  (`RERANK_GTE_DIR=<weights of Alibaba-NLP/gte-multilingual-reranker-base at revision 9ba3cad>`) adds the small
+  reranker, on the CPU, which loads on the first query and unloads with the embedder. The bot needs
+  `RECALL_RERANK=1`. To remove gte alone, delete `gte.conf`, `daemon-reload` and restart the service; the service
+  and the bot must run the same version of the reply (`order` since 2026-12-31), so a code rollback moves both.
 - The weekly audit needs both GPUs inside gpuq and only writes proposals; admins review them with
   `/corrections list`.
 - `panoptibot-analysis stats` prints counts only.

@@ -40,8 +40,35 @@ is in the top 4, over the whole archive:
 | gte over 100, then Qwen4 on its top 30 | .50 | .95 | .78 | .98 |
 
 Most misses are candidates the search never returns, and that gets worse as the archive grows; a small reranker
-over a wider pool holds up better. gte needs about 600 MB of GPU memory and 0.1 s per query (10 s on CPU). It is a
-proposal, not deployed. [Recall evaluation](../experiments/recall_eval/README.md).
+over a wider pool holds up better. [Recall evaluation](../experiments/recall_eval/README.md).
+
+gte went into production on 2026-12-31 as the first stage, on the GPU host's CPU (every GPU there is reserved
+through gpuq, so a service holding GPU memory outside it would bypass the queue). Measured through the bot's
+client against a test instance of the service, with the large model unloaded, the whole archive and two queries
+at once:
+
+| set | n | top 4 before | top 4 after | MRR before | MRR after | seconds p50 / p90 |
+|---|---|---|---|---|---|---|
+| fragment | 40 | .98 | 1.0 | .93 | 1.0 | 4.2 / 6.5 |
+| gist | 40 | .53 | .78 | .47 | .71 | 4.5 / 6.1 |
+| who and when | 40 | .28 | .63 | .23 | .55 | 4.2 / 6.0 |
+| event | 46 | .11 | .24 | .07 | .16 | 5.6 / 6.9 |
+
+With the large model loaded and marking gte's top 30, every query was reranked:
+
+| set | n | top 4 after | MRR after | seconds p50 / p90 |
+|---|---|---|---|---|
+| fragment | 40 | 1.0 | 1.0 | 5.9 / 8.3 |
+| gist | 40 | .85 | .77 | 6.5 / 8.5 |
+| who and when | 40 | .70 | .63 | 5.9 / 7.5 |
+| event | 46 | .30 | .29 | 7.1 / 8.8 |
+
+The two real questions moved from ranks 4 and 40 to 2 and 1 (gte alone: 3 and 40). In the gte-only run, 2 of the
+168 queries ran out the 20-second budget and kept the search order. One of the two real questions failed
+the gte stage: two threads importing transformers at once on a fresh service, since fixed and rechecked. Reading
+the passages for 80 conversations one by one took about 10 s; one query for all of them takes 0.6 s. gte itself
+takes about 3 s warm for 80 candidates at 32 CPU threads (median passage 170 tokens), plus 2.6 s to load, and the
+service process holds about 6 GB of RAM while it is loaded.
 
 ## The screen
 
