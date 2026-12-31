@@ -12,7 +12,7 @@ binding design is [spec 1](superpowers/specs/2026-12-09-panoptibot-2-foundation-
 | `tests/` | Unit tests (`python -m unittest`). |
 | `experiments/` | Research and legacy models, never imported by `panoptibot/` (the legacy CatBoost ranker is in `experiments/legacy_catboost/`). |
 | `dev/` | Developer checks: `check.sh` (everything), `check-links.py`. |
-| `docs/` | This documentation, the [specs and plans](superpowers/), the [devlog](DEVLOG.md). |
+| `docs/` | This documentation, the [specs and plans](superpowers/), the [devlog](devlog.md). |
 | `assets/brand/` | The logo. |
 
 Runtime state stays out of the repository: `.env`, `logs/`, `models/`, database volumes, backups, trained
@@ -22,7 +22,7 @@ weights and any Discord export. `.gitignore` and the sdist allowlist in `pyproje
 ## v1 (retired)
 
 v1 is gone from this branch and remains on `master`. What it was and why it was retired is in the
-[devlog](DEVLOG.md#2026-08-27-down).
+[devlog](devlog.md#2026-08-27-down).
 
 ## 2.0 foundation (spec 1, deployed 2026-12-10)
 

@@ -4,7 +4,7 @@ Panoptibot: a self-hosted cultural observatory and collective memory for one Dis
 on `master` and deployed (2026-12-10), with the watchdog and backup mirror on the GPU host. The v1 code has been retired (it remains in git history).
 
 - Map: [docs/architecture.md](docs/architecture.md). State and history: [README](README.md#status),
-  [docs/DEVLOG.md](docs/DEVLOG.md). Docs index: [docs/README.md](docs/README.md).
+  [docs/devlog.md](docs/devlog.md). Docs index: [docs/README.md](docs/README.md).
 - Specs and plans: `docs/superpowers/` (1 Foundation, 2 Analysis core, 3 Public surface). Decisions there are
   settled; don't reopen them without the user.
 
@@ -40,7 +40,7 @@ dev/check.sh                       # tests, compile, entry points, build, doc li
 - Docs: say what is implemented, experimental or planned, and never present a mockup, a synthetic example or an
   unmeasured number as real. Synthetic examples are labelled as such.
 - Writing style: plain prose, no em dashes, no decorative emoji, little bold.
-- When a change alters behaviour or status, update the README status table and add to `docs/DEVLOG.md`.
+- When a change alters behaviour or status, update the README status table and add to `docs/devlog.md`.
 - Keep mechanical moves and behavioural changes in separate commits.
 - New slash command: `panoptibot/commands/x.py` with `register(tree, services)`, registered in `bot/main.py`,
   gated with `enforce_command_access` (admin) or `enforce_user_command_access` (member).
@@ -53,4 +53,4 @@ dev/check.sh                       # tests, compile, entry points, build, doc li
 - `content`/`raw` must be NULL unless `content_state='stored'` (DB CHECK enforces it).
 - Backfilled reactions have `reacted_at = NULL`; never derive time-based labels from them.
 - The bot must never crash on a missing dependency: log, degrade, retry.
-- Deployment steps are in [docs/deploy.md](docs/deploy.md). The real scope is the gitignored `scope.local.toml`.
+- Deployment steps are in [docs/operations.md](docs/operations.md). The real scope is the gitignored `scope.local.toml`.

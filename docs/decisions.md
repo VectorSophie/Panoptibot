@@ -1,7 +1,7 @@
 # Decisions, approvals and reviews: the living record
 
 What the admins have approved, what still needs their decision, what only their review can supply, and which work
-waits on which. Updated whenever one of these changes; the history of each item is in [DEVLOG](DEVLOG.md). Private
+waits on which. Updated whenever one of these changes; the history of each item is in [devlog](devlog.md). Private
 content never appears here.
 
 Last updated 2026-12-31.

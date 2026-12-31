@@ -3,7 +3,7 @@
 **Use it**
 - [README](../README.md#run-it): install, configure, run, check.
 - [Privacy](privacy.md): what is collected, what never is, opting out.
-- [Deployment runbook](deploy.md): retire v1, configure, start, watchdog, backups, failure drill, opening the
+- [Deployment runbook](operations.md): retire v1, configure, start, watchdog, backups, failure drill, opening the
   gate. Written, not yet run.
 
 **Understand it**
@@ -17,7 +17,7 @@
      [disentanglement spike](../experiments/disentangle/README.md). Being implemented. Chronicle, Lore Evolution
      and Culture Atlas get their own product designs later. Stage 1 [plan](superpowers/plans/2026-12-17-analysis-core-stage-1.md):
      deployed 2026-12-17. Stage 2 (pipeline): implemented, IRC gate and one bounded live window passed; runbook in
-     [deploy.md](deploy.md#analysis-pipeline-spec-2-stage-2-migration-run-2026-12-17).
+     [deploy.md](operations.md#analysis-pipeline-spec-2-stage-2-migration-run-2026-12-17).
   3. Public surface: The Weekly Observer, recall, time capsule. Not written.
 - Analysis methods, models and evaluation: measured so far only in the experimental spike. Production pages come
   with spec 2, holding only measured results.
@@ -27,7 +27,7 @@
   review can supply, and what waits on what.
 
 **History**
-- [Devlog](DEVLOG.md): what was built, tried, dropped and decided, newest at the bottom.
+- [Devlog](devlog.md): what was built, tried, dropped and decided, newest at the bottom.
 
 **Work on it**
 - [CLAUDE.md](../CLAUDE.md): commands and rules for agents and contributors.
