@@ -38,6 +38,7 @@ Last updated 2026-12-31.
 | 2026-12-31 | A wrapped channel for Wrapped posts | recorded in the bot's configuration as `WRAPPED_CHANNEL_ID`; nothing posts there until the admins approve it |
 | 2026-12-31 | Individual Wrapped as `/wrapped` (latest week, month or year; screened quotes of the member's own messages; a Share button to the wrapped channel; palettes and light or dark) | designed (spec); each rollout step (review copy, admin-only, members, Share) needs the admins' go-ahead |
 | 2026-12-31 | Rewrite the history shared with `master`, every branch | done: two member display names in old test fixtures, a game name that is also a channel name, a Discord id in an old plan and some old fixture and stopword words were replaced with `[removed]` in every commit; all four branches force-pushed with leases on the old tips; verified from a fresh clone (every branch tip's tree unchanged, the full history passes the privacy check); the three clones reset. Recovery bundle in private storage on both machines. GitHub keeps the old commits readable by hash until it purges them on request |
+| 2026-12-31 | Training on derived labels (option 2 in [research](research.md#how-the-models-are-used)) | allowed, per model: Discord content may be model input during training on the GPU host; weights stay there, are never shared, and are retrained on a schedule so that deleted messages and opted-out members drop out. Nothing is trained yet: the first candidate, a sensitivity classifier, needs the admins' review of screen decisions as its labels |
 
 ## Decisions still needed
 
@@ -45,7 +46,6 @@ Last updated 2026-12-31.
 |---|---|---|
 | Apply the Timeshift exclusion (needs root; the two commands are below) | yes, before stage 2 | expansion stage 2 headroom |
 | Stage 2 (July to September 2026) | only after stage 1's report and a review of the reconciliation at its seams | Observer for those weeks |
-| Training on Discord content ([research](research.md#how-the-models-are-used)) | option 2, after you review the updated proposals | every learned model |
 | Publishing any Observer issue | not before the review below | all public posting |
 
 Timeshift exclusion, to be run by the owner (root; it backs the config up first and excludes only the two

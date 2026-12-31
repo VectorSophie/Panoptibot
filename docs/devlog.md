@@ -740,3 +740,10 @@ logo was redrawn as an SVG, tilted, with a dark variant. The removed files remai
 The private details left in commits from May to July 2026 (member names in test fixtures, a game name, a Discord
 id) were replaced in every commit on every branch, and the whole history now passes the privacy check. Clones made
 before this point still hold the old commits and should be replaced.
+
+## 2026-12-31, private settings and training
+
+The narrator's background on the server and the list of languages used to judge how rare a word is now come from
+the GPU host's private env file instead of the code. The admins allowed training on derived labels, per model,
+with weights kept on the GPU host and retrained on a schedule after deletions and opt-outs; nothing has been
+trained yet.

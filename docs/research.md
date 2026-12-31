@@ -17,9 +17,10 @@ Seven problems, kept apart because their objectives and supervision differ:
 | personal relevance | what a member would want to catch up on | nothing (Catch-up is off) | engagement |
 | cultural importance | which expressions are the server's own | lore statistics | counts need none |
 
-Nothing is trained on the server's messages. The admins have not decided whether training on derived labels, with
-weights kept private and retrained after opt-outs, is allowed; until then models are prompted, evaluated, or
-trained on public benchmark data only.
+Training on derived labels is allowed per model since 2026-12-31: weights stay on the GPU host, are never shared,
+and are retrained on a schedule so that deleted messages and opted-out members drop out. Nothing has been trained
+on the server's messages yet; the first candidate, a sensitivity classifier, waits for the admins' review of screen
+decisions to use as labels.
 
 ## Explored
 
