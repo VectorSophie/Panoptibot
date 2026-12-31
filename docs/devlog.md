@@ -759,3 +759,9 @@ channel at 22:00, pings off. Its figures say they run to 21:50 on 31 December, s
 before the local model marks the best 30 when it is free. With the model out, gte's order stands instead of the
 search order, so most questions are reranked at any hour. Reading the passages one conversation at a time took
 longer than gte itself; they are now read in one query.
+
+## 2027-01-01, individual Wrapped review copies
+
+Once 2026 ended, every member's latest week, December and 2026 were built with screened quotes and drawn in all
+ten themes, for the admins to review privately. Members under the activity floor get the short quiet version. The
+command, its table and the nightly step wait on that review.
