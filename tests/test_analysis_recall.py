@@ -86,6 +86,34 @@ class RecallDbTest(PipelineFixture):
         self.assertLessEqual(analysed, total)
         self.assertEqual((analysed, total), (1, 1))
 
+    async def test_rerank_passages_in_one_read_match_the_whole_conversation_read(self) -> None:
+        from panoptibot.analysis import rerank as RK
+        for mid in range(6, 30):
+            await self.post(mid, f"a: more {mid}", ANN)
+        await self.run_stream(TagModel())
+        await self.admin.execute("UPDATE messages SET deleted_at = now(), content = NULL, raw = NULL,"
+                                 " content_state = 'deleted' WHERE id = 11")
+        conv = dict(await (await self.admin.execute(
+            "SELECT message_id, conversation_id FROM analysis.assignments WHERE message_id IN (1, 4)")).fetchall())
+
+        async def whole(cid, best):          # the per-conversation read this replaced
+            rows = await (await self.admin.execute(
+                "SELECT m.id, m.created_at, u.display_name, m.content FROM v_messages m JOIN v_members u"
+                " ON u.id = m.author_id JOIN analysis.assignments a ON a.message_id = m.id AND a.conversation_id = %s"
+                " ORDER BY m.id", (cid,))).fetchall()
+            pos = {r[0]: k for k, r in enumerate(rows)}
+            shown = sorted({j for mid in best[:2] if mid in pos for j in range(pos[mid] - RK.AROUND,
+                            pos[mid] + RK.AROUND + 1) if 0 <= j < len(rows)})
+            return (str(rows[0][1].date()) if rows else "?", "",
+                    "\n".join(f"{rows[j][2]}: {(rows[j][3] or '[attachment]')[:RK.TEXT_MAX]}" for j in shown[:40]))
+        cands = [(conv[1], [20, 9, 25]), (conv[4], [5]), (conv[1], [12, 4]), (987654, [1])]
+        got = await RK.passages_many(self.admin, cands)
+        self.assertEqual(got, [await whole(c, b) for c, b in cands])
+        self.assertIn("a: more 20", got[0][2])
+        self.assertNotIn("a: more 25", got[0][2])                      # only the two best hits
+        self.assertNotIn("a: more 11", got[0][2])                      # deleted: not in the views
+        self.assertEqual(got[3], ("?", "", ""))
+
     async def test_deleted_messages_never_appear(self) -> None:
         await self.admin.execute("UPDATE messages SET deleted_at = now(), content = NULL, raw = NULL,"
                                  " content_state = 'deleted' WHERE id = 2")
@@ -103,7 +131,7 @@ class RerankClientTest(unittest.IsolatedAsyncioTestCase):
     """The bot's side of the experimental reranking: it reorders on a good reply and keeps its own order otherwise."""
     async def asyncSetUp(self) -> None:
         from aiohttp import web
-        self.reply: tuple = (200, {"marks": [0, 3, 1]})
+        self.reply: tuple = (200, {"order": [1, 2, 0], "stages": "gte+model"})
         self.delay = 0.0
 
         async def handler(request):
@@ -130,8 +158,8 @@ class RerankClientTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.body["candidates"][0], {"conversation": 1, "hits": [10, 11]})   # ids only
 
     async def test_falls_back_when_not_loaded_busy_slow_or_malformed(self) -> None:
-        for reply, delay in (((503, {"error": "model not loaded"}), 0), ((200, {"marks": [1]}), 0),
-                             ((200, {"marks": [0, 3, 1, 2]}), 1.0)):
+        for reply, delay in (((503, {"error": "model not loaded"}), 0), ((200, {"order": [9]}), 0),
+                             ((200, {"order": [0, 0]}), 0), ((200, {"order": [1, 0]}), 1.0)):
             self.reply, self.delay = reply, delay
             out, how = await R.rerank(self.url, "t", "q", self.groups, 0.3)
             self.assertEqual([g["conversation"] for g in out], [1, 2, 3, 4])
@@ -143,12 +171,11 @@ class RerankClientTest(unittest.IsolatedAsyncioTestCase):
         groups = [{"conversation": c, "hits": [c], "rrf": 0.01} for c in range(1, 41)]
         groups[35]["rrf"] = 0.5                     # many hits: deep in the production order, first by fusion
         self.assertEqual([g["conversation"] for g in R.window(groups)][:3], [1, 36, 2])
-        self.assertEqual(len(R.window(groups)), R.RERANK_CANDIDATES)
-        self.reply = (200, {"marks": [0] * R.RERANK_CANDIDATES})
-        self.reply[1]["marks"][1] = 3                # the reranker likes conversation 36
+        self.assertEqual(len(R.window([{"conversation": c, "hits": [c]} for c in range(150)])), R.RERANK_CANDIDATES)
+        self.reply = (200, {"order": [1, 5], "stages": "gte"})   # the service read fewer than were sent
         out, how = await R.rerank(self.url, "t", "q", groups, 5)
-        self.assertEqual(how, "reranked")
-        self.assertEqual([g["conversation"] for g in out][:3], [36, 1, 2])   # ties keep the production order
+        self.assertEqual(how, "reranked by the small model")
+        self.assertEqual([g["conversation"] for g in out][:4], [36, 5, 1, 2])   # the rest keep the production order
         self.assertEqual(sorted(g["conversation"] for g in out), list(range(1, 41)))
         self.reply = (503, {"error": "model busy"})
         out, _ = await R.rerank(self.url, "t", "q", groups, 5)
@@ -160,9 +187,12 @@ class RerankClientTest(unittest.IsolatedAsyncioTestCase):
                  ((503, {"error": "busy"}), 0, "fallback (service busy)"),
                  ((504, {"error": "budget exceeded"}), 0, "fallback (budget exceeded)"),
                  ((500, {}), 0, "fallback (HTTP 500)"),
-                 ((200, {"marks": [1]}), 0, "fallback (bad reply)"),
+                 ((200, {"order": [7]}), 0, "fallback (bad reply)"),
+                 ((200, {"order": []}), 0, "fallback (bad reply)"),
+                 ((200, {"order": ["1"]}), 0, "fallback (bad reply)"),
                  ((200, {"nope": 1}), 0, "fallback (bad reply)"),
-                 ((200, {"marks": [0, 3, 1, 2]}), 1.0, "fallback (timed out)")]
+                 ((200, ["order"]), 0, "fallback (bad reply)"),
+                 ((200, {"order": [1, 0]}), 1.0, "fallback (timed out)")]
         for reply, delay, want in cases:
             self.reply, self.delay = reply, delay
             out, how = await R.rerank(self.url, "t", "q", self.groups, 0.3)
@@ -239,6 +269,78 @@ class RerankServiceTest(unittest.TestCase):
                 mock.patch.object(RK, "model_load", return_value=(12.0, 3.0)):
             self.assertEqual(RK.handle({"query": "q", "candidates": []}, env, slots), (503, {"error": "model busy"}))
         self.assertTrue(slots.acquire(blocking=False) and slots.acquire(blocking=False))   # no slot was taken
+
+
+class RerankStagesTest(unittest.TestCase):
+    """gte orders everything it is given; the model marks gte's top CANDIDATES only when allowed and in time."""
+    def run_rank(self, scores, marks=None, use_model=True, left=20.0, gte="dir", judge_delay=0.0, n=4):
+        from panoptibot.analysis import rerank as RK
+        n = len(scores) if scores else n
+        cands = [{"conversation": c, "hits": [c]} for c in range(n)]
+
+        class Conn:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+        async def connect(*a, **k):
+            return Conn()
+
+        async def passages_many(conn, cands):
+            return [("2026-01-01", "", "" if cid == n - 1 else f"text {cid}") for cid, _ in cands]   # last: no text
+
+        async def judge(endpoint, model, query, shown):
+            await asyncio.sleep(judge_delay)
+            return [marks[int(s[2].split()[1])] for s in shown]
+
+        def gte_scores(path, query, docs):
+            if scores is None:
+                raise RuntimeError("no weights")
+            return list(scores)
+        env = {"db_url": "", "endpoint": "", "model": "m", "gte_dir": gte}
+        with mock.patch.object(RK.psycopg.AsyncConnection, "connect", connect), \
+                mock.patch.object(RK, "passages_many", passages_many), mock.patch.object(RK, "judge", judge), \
+                mock.patch.object(RK, "gte_scores", gte_scores), mock.patch.object(RK, "CANDIDATES", 3):
+            return asyncio.run(RK.rank(env, "q", cands, use_model, RK.time.monotonic() + left))
+
+    def test_gte_then_model_on_its_top(self) -> None:
+        scores = [0.1, 0.9, 0.5, 0.7, 0.3, 9.0]          # the last has no text: always last
+        self.assertEqual(self.run_rank(scores, use_model=False), ([1, 3, 2, 4, 0, 5], "gte"))
+        marks = {1: 1, 3: 3, 2: 1}                       # the model sees gte's top 3 only; ties keep gte's order
+        self.assertEqual(self.run_rank(scores, marks), ([3, 1, 2, 4, 0, 5], "gte+model"))
+
+    def test_model_skipped_when_short_of_time_and_gte_failure_leaves_the_model(self) -> None:
+        scores = [0.1, 0.9, 0.5, 0.7]
+        self.assertEqual(self.run_rank(scores, {}, left=2.0), ([1, 2, 0, 3], "gte"))
+        self.assertEqual(self.run_rank(None, {0: 0, 1: 2, 2: 3}), ([2, 1, 0, 3], "model"))
+        with self.assertRaises(LookupError):
+            self.run_rank(None, use_model=False)
+
+    def test_model_running_out_of_time_keeps_gte_order(self) -> None:
+        from panoptibot.analysis import rerank as RK
+        with mock.patch.object(RK, "MODEL_MIN_SECONDS", 0.1):
+            got = self.run_rank([0.1, 0.9, 0.5, 0.7], {0: 3, 1: 3, 2: 3, 3: 3}, left=1.3, judge_delay=1.0)
+        self.assertEqual(got, ([1, 2, 0, 3], "gte"))
+
+    def test_with_gte_the_service_answers_when_the_model_is_out(self) -> None:
+        import threading
+        from panoptibot.analysis import rerank as RK
+        env = {"swap_url": "http://127.0.0.1:9", "model": "m", "endpoint": "", "db_url": "", "budget": 5,
+               "gte_dir": "dir"}
+
+        async def rank(env, query, cands, use_model, deadline):
+            return list(range(len(cands)))[::-1], "gte+model" if use_model else "gte"
+        with mock.patch.object(RK, "rank", rank):
+            cands = [{"conversation": c, "hits": [c]} for c in range(150)]
+            code, body = RK.handle({"query": "q", "candidates": cands}, env, threading.BoundedSemaphore(1))
+            self.assertEqual((code, body["stages"], len(body["order"])), (200, "gte", RK.GTE_POOL))
+            with mock.patch.object(RK, "model_ready", return_value=True), \
+                    mock.patch.object(RK, "model_load", return_value=(12.0, 3.0)):
+                env["metrics_url"] = "http://m"
+                self.assertEqual(RK.handle({"query": "q", "candidates": cands[:2]}, env,
+                                           threading.BoundedSemaphore(1))[1]["stages"], "gte")   # busy: gte only
 
 
 class MetricLogTest(unittest.TestCase):

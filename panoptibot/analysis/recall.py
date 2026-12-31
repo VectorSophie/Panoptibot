@@ -270,7 +270,7 @@ async def narrow(conn: psycopg.AsyncConnection, groups: list[dict], h: Hints) ->
             and (h.before is None or info[g["conversation"]][1] < h.before + timedelta(days=1))]
 
 
-RERANK_CANDIDATES = 30
+RERANK_CANDIDATES = 100      # gte reads 100 and passes its best 30 to the model; without gte the service reads 30
 RRF_K = 60
 
 
@@ -290,12 +290,13 @@ def window(groups: list[dict]) -> list[dict]:
 
 
 async def rerank(url: str, token: str, query: str, groups: list[dict], timeout: float) -> tuple[list[dict], str]:
-    """Experimental contextual reranking (analysis/rerank.py on the GPU host) of the top candidates, stable among
-    equal marks (ties keep the production order). It reads `window(groups)`; the rest follow in their own order.
-    Returns (groups, outcome): on any failure the groups come back in their own order, so /recall never depends on
-    it. The outcome is "reranked" or "fallback (reason)", the reason one of: model not loaded, model busy
-    (other work is using it), service busy (two queries already), budget exceeded, timed out, unreachable, bad reply,
-    HTTP <status>."""
+    """Contextual reranking (analysis/rerank.py on the GPU host) of the top candidates. It sends `window(groups)`
+    and gets back an order over what it sent (the service may read fewer); what the order leaves out follows in the
+    production order, then the rest. Returns (groups, outcome): on any failure the groups come back in their own
+    order, so /recall never depends on it. The outcome is "reranked" (both stages), "reranked by the small model"
+    (gte only: the model was not loaded, busy or out of time) or "fallback (reason)", the reason one of: model not
+    loaded, model busy (other work is using it), service busy (two queries already), budget exceeded, timed out,
+    unreachable, bad reply, HTTP <status>."""
     head = window(groups)
     body = {"query": query, "candidates": [{"conversation": g["conversation"], "hits": g["hits"][:2]} for g in head]}
     try:
@@ -310,20 +311,21 @@ async def rerank(url: str, token: str, query: str, groups: list[dict], timeout: 
                     reason = {"model not loaded": "model not loaded", "model busy": "model busy",
                               "busy": "service busy", "budget exceeded": "budget exceeded"}.get(error)
                     return groups, f"fallback ({reason or f'HTTP {r.status}'})"
-                marks = (await r.json())["marks"]
+                reply = await r.json()
+                order, stages = reply["order"], str(reply.get("stages", ""))
     except asyncio.TimeoutError:
         return groups, "fallback (timed out)"
     except aiohttp.ClientError:
         return groups, "fallback (unreachable)"
-    except (KeyError, ValueError, TypeError):
+    except (KeyError, ValueError, TypeError, AttributeError):
         return groups, "fallback (bad reply)"
-    if not isinstance(marks, list) or len(marks) != len(head):
+    if (not isinstance(order, list) or not order or not all(type(i) is int and 0 <= i < len(head) for i in order)
+            or len(set(order)) != len(order)):
         return groups, "fallback (bad reply)"
-    position = {id(g): k for k, g in enumerate(groups)}
-    mark = {id(g): int(m) for g, m in zip(head, marks)}
-    ranked = sorted(head, key=lambda g: (-mark[id(g)], position[id(g)]))
-    chosen = {id(g) for g in head}
-    return ranked + [g for g in groups if id(g) not in chosen], "reranked"
+    ranked = [head[i] for i in order]
+    chosen = {id(g) for g in ranked}
+    return (ranked + [g for g in groups if id(g) not in chosen],
+            "reranked" if "model" in stages else "reranked by the small model")
 
 
 async def recall(conn: psycopg.AsyncConnection, vector: list[float], qurl: str, qkey: str, granularity: str,

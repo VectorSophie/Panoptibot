@@ -52,12 +52,12 @@ class Embedder:
 QUERY_TASK = "Given a question about a group chat's history, retrieve messages that discuss it"
 
 
-def serve(host: str, port: int, token: str, idle_seconds: float = 1200, threads: int = 16,
+def serve(host: str, port: int, token: str, idle_seconds: float = 1200, threads: int = 32,
           rerank_env: dict | None = None) -> None:
     """The /recall query endpoint: POST /embed {"query": ...} with "Authorization: Bearer <token>" returns
     {"vector": [...], "model": ...}. The model loads on the first request and unloads after `idle_seconds`.
-    Queries are never logged. With `rerank_env`, POST /rerank serves the experimental contextual reranking
-    (analysis/rerank.py), at most two requests at once."""
+    Queries are never logged. With `rerank_env`, POST /rerank serves the contextual reranking (analysis/rerank.py),
+    at most two requests at once; its gte weights, when configured, unload after the same idle time."""
     import gc
     import hmac
     import json
@@ -80,6 +80,9 @@ def serve(host: str, port: int, token: str, idle_seconds: float = 1200, threads:
                     state["embedder"].close()
                     state["embedder"] = None
                     gc.collect()
+            if rerank_env and rerank_env.get("gte_dir"):
+                from panoptibot.analysis import rerank
+                rerank.gte_unload_idle(idle_seconds)
 
     class Handler(BaseHTTPRequestHandler):
         def _reply(self, code: int, body: dict) -> None:
