@@ -63,3 +63,11 @@ cd ~/panoptibot && ANALYSIS_ENV_FILE=.env.analysis WRAPPED_DIR=<private dir> \
 The cutoff is detected from the clock. The provisional notes go, the last messages of the year are screened and the
 closing card uses them; cached screens are reused, so only new candidates reach the model. `--asof ISO` reproduces
 an earlier cutoff.
+
+## Posting
+
+`post.py <edition dir> --target admin|wrapped` posts an edition as the bot, with pings off. The admin channel
+gets any edition, marked as a preview. The wrapped channel takes only a final edition or one built with
+`--public`, which words a pre-cutoff edition plainly ("figures run to 22:00 KST on 31 December") instead of
+promising a refresh. `--no-screen` builds from cached screens only, so a scheduled rebuild needs no GPU and leaves
+out anything not screened yet.

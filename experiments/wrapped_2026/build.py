@@ -465,9 +465,9 @@ async def screen_all(h, cs, cache_path: Path, synthetic: bool, enabled: bool) ->
     if synthetic or not enabled:
         for c in todo:
             c.screen = {"publishable": synthetic, "categories": [], "unsafe_ids": [],
-                        "reason": "synthetic data, not screened" if synthetic else "screening skipped (--no-screen)"}
-        return info
-    missing = [c.values["term"] for c in terms if c.values["term"] not in known]
+                        "reason": "synthetic data, not screened" if synthetic else "not screened yet (--no-screen)"}
+        todo = []
+    missing = [c.values["term"] for c in terms if c.values["term"] not in known] if enabled and not synthetic else []
     if todo or missing:
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
         from panoptibot.observer import lore_report as LR
@@ -529,7 +529,7 @@ def quote(h, labels, m_id: int) -> str:
     return "\n".join(f"> **{label}:** {line}" if k == 0 else f"> {line}" for k, line in enumerate(t.split("\n")))
 
 
-def build_cards(h, s, em, vocab, net, awards, cs, labels, end, provisional, synthetic):
+def build_cards(h, s, em, vocab, net, awards, cs, labels, end, provisional, synthetic, public=False):
     by = {c.key: c for c in cs}
     ok = lambda k: k in by and usable(by[k])                     # noqa: E731
     L_ = lambda a: labels.get(h.names.get(a, ""), "someone")     # noqa: E731
@@ -543,8 +543,8 @@ def build_cards(h, s, em, vocab, net, awards, cs, labels, end, provisional, synt
     bd = s["busiest_day"]
     months = s["months"]
     top_m = CH.MONTHS[int(np.argmax(months))]
-    note = ("\n-# Provisional: these figures stop at " f"{asof:%H:%M} KST on {asof:%d %B} and get refreshed after midnight."
-            if provisional else "")
+    note = ("" if not provisional else f"\n-# Figures run to {asof:%H:%M} KST on {asof:%d %B}." if public else
+            f"\n-# Provisional: these figures stop at {asof:%H:%M} KST on {asof:%d %B} and get refreshed after midnight.")
     card("opening", "Panoptibot 2026 Wrapped",
          f"A year under observation. {s['messages']:,} messages from {s['members']} members, "
          f"{s['reactions']:,} reactions, {s['attachments']:,} attachments and {s['sticker_sends']:,} stickers across "
@@ -766,6 +766,7 @@ async def main() -> None:
     ap.add_argument("--synthetic", action="store_true")
     ap.add_argument("--no-screen", action="store_true")
     ap.add_argument("--asof", default="")
+    ap.add_argument("--public", action="store_true", help="wording for posting before the cutoff, into <dir>/public")
     a = ap.parse_args()
     t0 = time.monotonic()
     out = Path(os.environ.get("WRAPPED_DIR", "wrapped_2026")).expanduser()
@@ -793,11 +794,12 @@ async def main() -> None:
     cs = quote_candidates(h, year, ids, net["to"], vocab, end)
     info = await screen_all(h, cs, out / "screens.json", a.synthetic, not a.no_screen)
     timings["screen"] = round(time.monotonic() - t0, 1)
-    cards = build_cards(h, s, em, vocab, net, awards, cs, labels, end, provisional, a.synthetic)
+    cards = build_cards(h, s, em, vocab, net, awards, cs, labels, end, provisional, a.synthetic, a.public)
 
     # charts
     asof = end.astimezone(KST)
-    sub = "1 Jan to 31 Dec 2026, KST" if not provisional else f"1 Jan to {asof:%d %b %H:%M} KST (provisional)"
+    sub = "1 Jan to 31 Dec 2026, KST" if not provisional else \
+        f"1 Jan to {asof:%d %b %H:%M} KST" + ("" if a.public else " (provisional)")
     png = {"monthly.png": CH.monthly(s["months"], provisional, sub)}
     days = {date.fromisoformat(d): n for d, n in s["days"].items()}
     bd = date.fromisoformat(s["busiest_day"]["date"])
@@ -882,13 +884,19 @@ async def main() -> None:
                [[labels.get(n, n)] + [f"{v[k]:.3g}" if v[k] > -1e8 else "-" for k in metrics] for n, v in award_table.items()]))
     info |= {"timings": timings, "seed": SEED, "asof": end.isoformat(), "provisional": provisional,
              "thresholds": {"eligible": ELIGIBLE, "vocab": VOCAB, "new": {**NEW, "after": NEW["after"].isoformat()}, "gone": GONE}}
+    dest = out / "public" if a.public else out
+    for d in (dest, dest / "charts"):
+        d.mkdir(parents=True, exist_ok=True)
+        os.chmod(d, 0o700)
     for n, b in png.items():
-        write(out / "charts" / n, b)
-    write(out / "messages.json", json.dumps([{"text": m, "attach": [n for n in (c.get("chart"), c.get("extra_chart")) if n]}
+        write(dest / "charts" / n, b)
+    write(dest / "messages.json", json.dumps([{"text": m, "attach": [n for n in (c.get("chart"), c.get("extra_chart")) if n]}
                                               for c, m in zip(cards, msgs)], ensure_ascii=False, indent=1))
-    write(out / "messages.md", "\n\n---\n\n".join(msgs))
-    write(out / "stats.json", json.dumps({"stats": s, "awards": awards, "info": info}, default=str, ensure_ascii=False))
-    write(out / "wrapped.html", page(h, cards, msgs, png, cs, s, "".join(sup), coverage, provisional, a.synthetic, info, out))
+    write(dest / "messages.md", "\n\n---\n\n".join(msgs))
+    write(dest / "stats.json", json.dumps({"stats": s, "awards": awards, "info": info}, default=str, ensure_ascii=False))
+    write(dest / "wrapped.html", page(h, cards, msgs, png, cs, s, "".join(sup), coverage, provisional, a.synthetic, info, out))
+    write(dest / "edition.json", json.dumps({"provisional": provisional, "public": a.public, "asof": end.isoformat(),
+                                            "synthetic": a.synthetic, "screened_now": info.get("screened", 0)}))
     print(json.dumps({"messages_out": len(msgs), "charts": len(png), "candidates": len(cs),
                       "usable": sum(usable(c) for c in cs), "screen": {k: v for k, v in info.items() if k in ("cached", "screened")},
                       "by_kind": {k: [sum(1 for c in cs if c.kind == k), sum(1 for c in cs if c.kind == k and usable(c))]
