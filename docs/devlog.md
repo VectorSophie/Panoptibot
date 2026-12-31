@@ -734,3 +734,9 @@ work such as individual Wrapped), operations (the runbook without its history), 
 research (what was explored, what failed, what is open), with privacy, decisions and this devlog unchanged in
 purpose. The README now describes what Panoptibot does for a server instead of its version and stage numbers. The
 logo was redrawn as an SVG, tilted, with a dark variant. The removed files remain in git history.
+
+## 2026-12-31, the old history rewritten
+
+The private details left in commits from May to July 2026 (member names in test fixtures, a game name, a Discord
+id) were replaced in every commit on every branch, and the whole history now passes the privacy check. Clones made
+before this point still hold the old commits and should be replaced.
