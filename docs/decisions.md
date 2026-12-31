@@ -4,7 +4,7 @@ What the admins have approved, what still needs their decision, what only their 
 waits on which. Updated whenever one of these changes; the history of each item is in [DEVLOG](DEVLOG.md). Private
 content never appears here.
 
-Last updated 2026-12-30.
+Last updated 2026-12-31.
 
 ## Approved and done
 
@@ -34,6 +34,9 @@ Last updated 2026-12-30.
 | 2026-12-30 | Conservative exclusion when screening runs disagree and either names a severe category; editorial disagreements kept for review; independent regression tests for both leak mechanisms; contaminated drafts isolated | done: two sampled repeat screens per publishable candidate, severe dissents exclude (whole candidate or lines), editorial ones are badged on the review page; `tests/test_observer_screen_audit.py` rebuilds the permitted set from the prompts alone and fails on either old defect; 18 stores (90 issues) marked contaminated |
 | 2026-12-30 | Up to two small open-weight rerankers for bounded local inference experiments, no deployment before reporting | downloaded (Apache-2.0, pinned revisions): Alibaba-NLP/gte-multilingual-reranker-base (a 306M encoder cross-encoder) and Qwen/Qwen3-Reranker-0.6B (a 0.6B decoder scoring yes or no). Results in [recall_eval](../experiments/recall_eval/README.md#small-rerankers-2026-12-30) |
 | 2026-12-30 | Analytical discovery as the main development objective, with evaluation, a private browser and integration as optional families | twelve families in `findings.py`, nulls for four, a private browser in the bundle, the publishable families offered to the minimal Observer ([discoveries](../experiments/discoveries/README.md)) |
+| 2026-12-31 | A 2026 Wrapped special edition, built quickly from existing infrastructure, reviewed privately | done as a private draft ([wrapped_2026](../experiments/wrapped_2026/README.md)); the provisional edition was posted to the admin channel on the admin's request (pings off, marked as a preview); public posting awaits the admins |
+| 2026-12-31 | A wrapped channel for Wrapped posts | recorded in the bot's configuration as `WRAPPED_CHANNEL_ID`; nothing posts there until the admins approve it |
+| 2026-12-31 | Individual Wrapped as `/wrapped` (latest week, month or year; screened quotes of the member's own messages; a Share button to the wrapped channel; palettes and light or dark) | designed ([spec](superpowers/specs/2026-12-31-individual-wrapped-design.md)); each rollout step (review copy, admin-only, members, Share) needs the admins' go-ahead |
 
 ## Decisions still needed
 
