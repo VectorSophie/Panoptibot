@@ -24,6 +24,14 @@ class ReportNotesTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 RV.store(root, {"page": "nope"}, "tester")
 
+    def test_discovery_marks(self) -> None:
+        with tempfile.TemporaryDirectory() as d:          # the bundle saves the discoveries page under kind "discovery"
+            root = Path(d)
+            out = RV.store(root, {"page": "discoveries", "discovery": {"callback:1": {"verdict": "interesting"},
+                                                                       "ritual:x": {"verdict": "obvious"}}}, "tester")
+            self.assertEqual(out["discovery"], 2)
+            self.assertEqual(RV.prune(root, "discoveries", {"callback:1"}), 1)
+
 
 class PriorityTest(unittest.TestCase):
     def cand(self, key, **kw):

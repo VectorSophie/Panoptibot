@@ -721,3 +721,6 @@ expressions the model does not recognise, and arrivals and departures exclude ge
 samples were first drawn in set order, so every run re-screened them; they are now seeded per expression from a
 fixed window and a rerun screens nothing. Before midnight KST the edition calls itself provisional; the refresh
 after the cutoff is the same command, which screens the year's last messages and adds the closing card.
+
+Marks saved from the bundle's Discoveries page now import with `notes` (page "discoveries", kind "discovery"), and
+each discovery run prunes marks on findings that no longer exist in the views.

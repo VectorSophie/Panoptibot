@@ -30,6 +30,7 @@ load_dotenv(os.environ.get("ANALYSIS_ENV_FILE", ".env.analysis"))
 from panoptibot.observer import facts as F              # noqa: E402
 from panoptibot.observer import findings as FD          # noqa: E402
 from panoptibot.observer import lore as L               # noqa: E402
+from panoptibot.observer import review as RV            # noqa: E402
 
 SEED = 20261230
 TOP, RANDOM = 8, 4
@@ -147,9 +148,10 @@ async def main() -> None:
     _write(root / "discoveries.json", json.dumps({"timings": timings, "load_seconds": load_s, "messages": len(h.msgs),
                                                    "findings": [f.as_dict() for f in found]}, ensure_ascii=False))
     _write(root / "discoveries.html", page(h, found, timings, counts.periods))
+    pruned = RV.prune(root, "discoveries", {f.key for f in found})   # marks on findings that no longer exist
     fam = Counter(f.family for f in found)
     people = {k: len({p for f in found if f.family == k for p in f.people}) for k in fam}
-    print(json.dumps({"messages": len(h.msgs), "load_seconds": load_s, "seconds": timings,
+    print(json.dumps({"messages": len(h.msgs), "load_seconds": load_s, "seconds": timings, "marks_pruned": pruned,
                       "findings": dict(fam), "distinct_people": people}))
 
 
