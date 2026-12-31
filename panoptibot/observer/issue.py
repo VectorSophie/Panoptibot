@@ -135,7 +135,7 @@ async def build(conn: psycopg.AsyncConnection, model, label: str, tz: ZoneInfo, 
         "coverage": (f"{covered[0]} of {covered[1]} messages of the week are in the conversation graph. History on "
                      f"record starts {counts.periods[0]:%d %b %Y}; 'first observed' means the earliest visible use. "
                      "Deleted, withheld and opted-out messages are never counted."),
-        "provenance": {"model": model.model, "prompt_sha": W.PROMPT_SHA, "code": code_version(),
+        "provenance": {"model": model.model, "prompt_sha": W.prompt_sha(), "code": code_version(),
                        "seconds": timings, "usage": model.usage.as_dict(),
                        "parameters": {"floor": ED.FLOOR, "budgets": [ED.INCIDENT_BUDGET, ED.FACT_BUDGET],
                                       "repeat_window": ED.REPEAT_WINDOW, "prior_tokens": L.PRIOR_TOKENS}},

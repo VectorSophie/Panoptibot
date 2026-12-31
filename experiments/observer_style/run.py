@@ -138,7 +138,7 @@ TEXT_SCHEMA = {"type": "object", "properties": {"text": {"type": "string", "maxL
 
 def prompt_sha(name: str) -> str:
     voice, shape, _, _ = MODES[name]
-    return hashlib.sha256(((STYLE if voice == "new" else W.VOICE) + SHAPES[shape] + COHESIVE + SECTIONED + REWRITE)
+    return hashlib.sha256(((STYLE if voice == "new" else W.voice()) + SHAPES[shape] + COHESIVE + SECTIONED + REWRITE)
                           .encode()).hexdigest()[:12]
 
 
@@ -175,7 +175,7 @@ def check(text: str, its: list[dict], names: list[str]) -> list[str]:
 
 async def one_week(llm, name: str, issue: dict, headlines: list[str], names: list[str]) -> dict:
     voice_kind, shape, think, _ = MODES[name]
-    voice = STYLE if voice_kind == "new" else W.VOICE
+    voice = STYLE if voice_kind == "new" else W.voice()
     its = items_of(issue)
     by_key = {i["key"]: i for i in its}
     prompt = (COHESIVE if shape != "sections" else SECTIONED).format(

@@ -101,7 +101,7 @@ class Zipf:
                 z = L.NEUTRAL_ZIPF
             else:
                 from wordfreq import zipf_frequency
-                z = max(zipf_frequency(w, lang) for lang in L.LANGS)
+                z = max(zipf_frequency(w, lang) for lang in L.langs())
             self.cache[w] = z
         return z
 

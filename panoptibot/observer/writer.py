@@ -9,15 +9,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import unicodedata
 
 from panoptibot.observer import editor as ED
 
-VOICE = """You write The Weekly Observer, the weekly report on a private Discord server of friends, in the voice of
+_VOICE = """You write The Weekly Observer, the weekly report on a private Discord server of friends, in the voice of
 its resident observer: a dry, seemingly omniscient narrator who has watched everything and is mildly, theatrically
-unimpressed. The server began as a joke about a prison for the lustful; the observer is, loosely, its warden and
-archivist. Use that sparingly, at most once an issue.
+unimpressed.{server_note}
 
 Voice:
 - Dry and specific. Treat trivial things with disproportionate seriousness; let the material supply the humour.
@@ -71,7 +71,16 @@ ISSUE_SCHEMA = {"type": "object", "properties": {
 SECTION_SCHEMA = {"type": "object", "properties": {
     "heading": {"type": "string", "maxLength": 80}, "body": {"type": "string", "maxLength": 1200}},
     "required": ["heading", "body"]}
-PROMPT_SHA = hashlib.sha256((VOICE + ISSUE_PROMPT + SECTION_PROMPT).encode()).hexdigest()[:12]
+
+
+def voice() -> str:
+    """The narrator's voice. OBSERVER_SERVER_NOTE (private env) adds what the narrator knows about the server."""
+    note = os.environ.get("OBSERVER_SERVER_NOTE", "").strip()
+    return _VOICE.replace("{server_note}", " " + note if note else "")
+
+
+def prompt_sha() -> str:
+    return hashlib.sha256((voice() + ISSUE_PROMPT + SECTION_PROMPT).encode()).hexdigest()[:12]
 
 NUMBER = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
 QUOTE = re.compile(r"[\"\u201c]([^\"\u201d]{3,})[\"\u201d]")
@@ -178,7 +187,7 @@ async def write(model, week: str, items: list[dict], earlier: list[str], member_
                 headlines: list[str] = ()) -> dict:
     """The issue: headline, verified sections (with their history of problems), closing. Items are prompt items
     (item_for_prompt); the first is the ledger."""
-    prompt = ISSUE_PROMPT.format(voice=VOICE, week=week, earlier=json.dumps(earlier[:4]),
+    prompt = ISSUE_PROMPT.format(voice=voice(), week=week, earlier=json.dumps(earlier[:4]),
                                  headlines=json.dumps(list(headlines)[:4], ensure_ascii=False),
                                  items=json.dumps(items, ensure_ascii=False, indent=1))
     calls: list[dict] = []           # finish reasons and counts only, for diagnosing short or failed replies
@@ -222,7 +231,7 @@ async def _checked(model, item, heading, body, member_names, problems=None) -> d
     problems = problems if problems is not None else verify(body, item, member_names)
     history = [problems] if problems else []
     if problems:
-        out = await model.json(SECTION_PROMPT.format(voice=VOICE, problems="; ".join(problems),
+        out = await model.json(SECTION_PROMPT.format(voice=voice(), problems="; ".join(problems),
                                                      item=json.dumps(item, ensure_ascii=False, indent=1)),
                                SECTION_SCHEMA, think=True, max_tokens=4000, temperature=0.7)
         heading, body = (out.get("heading", ""), out.get("body", "")) if isinstance(out, dict) else ("", "")

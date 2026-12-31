@@ -1,5 +1,6 @@
 """Lore statistics on synthetic chat: tokenising, the informative-prior log-odds, adoption and revival."""
 import math
+import os
 import unittest
 from datetime import UTC, datetime, timedelta
 
@@ -167,3 +168,17 @@ class SurpriseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PrivateSettingsTest(unittest.TestCase):
+    def test_server_note_and_languages_come_from_env(self):
+        from unittest import mock
+        from panoptibot.observer import lore, writer
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(lore.langs(), ("en",))
+            self.assertNotIn("{server_note}", writer.voice())
+            plain = writer.prompt_sha()
+        with mock.patch.dict(os.environ, {"OBSERVER_LANGS": "en, xx", "OBSERVER_SERVER_NOTE": "Invented note."}):
+            self.assertEqual(lore.langs(), ("en", "xx"))
+            self.assertIn("unimpressed. Invented note.", writer.voice())
+            self.assertNotEqual(writer.prompt_sha(), plain)

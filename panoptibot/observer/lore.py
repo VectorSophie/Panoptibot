@@ -17,6 +17,7 @@ expressions from elsewhere, and edits, deletions and opt-outs remove messages fr
 from __future__ import annotations
 
 import math
+import os
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -26,7 +27,6 @@ CUSTOM_EMOJI = re.compile(r"<a?:(\w{2,32}):\d+>")
 NOISE = re.compile(r"https?://\S+|<[@#][!&]?\d+>|```.*?```|`[^`]*`", re.S)
 EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
 WORD = re.compile(r"[^\W\d_][\w']*", re.U)
-LANGS = ("en", "fil")              # the server's Latin-script languages (about 95% of chat is English)
 NON_LATIN = re.compile(r"[^\x00-\u024F\s']")
 NEUTRAL_ZIPF = 4.0                  # ponytail: Korean and Chinese terms get a neutral prior (wordfreq would need
                                     # mecab and jieba); give them real rarities if they ever matter for lore
@@ -47,14 +47,19 @@ def terms(text: str, names: frozenset[str] = frozenset()) -> list[str]:
     return out
 
 
+def langs() -> tuple[str, ...]:
+    """wordfreq languages the server writes in, from OBSERVER_LANGS (private env, comma-separated; default en)."""
+    return tuple(x.strip() for x in os.environ.get("OBSERVER_LANGS", "en").split(",") if x.strip())
+
+
 def rarity(term: str) -> float:
-    """General frequency of a term per token across LANGS (the most common reading wins); emoji count as rare."""
+    """General frequency of a term per token across langs() (the most common reading wins); emoji count as rare."""
     from wordfreq import zipf_frequency
     if term.startswith(":") or EMOJI.fullmatch(term):
         return 10 ** (FLOOR_ZIPF - 9)
     if NON_LATIN.search(term):
         return 10 ** (NEUTRAL_ZIPF - 9)
-    zipf = max(max(zipf_frequency(term, lang) for lang in LANGS), FLOOR_ZIPF)
+    zipf = max(max(zipf_frequency(term, lang) for lang in langs()), FLOOR_ZIPF)
     return 10 ** (zipf - 9)
 
 
@@ -260,7 +265,7 @@ def origin(c: Counts, term: str) -> dict:
     from wordfreq import zipf_frequency
     base = ELONGATED.sub(r"\1", term)
     variant = base if base != term and not NON_LATIN.search(base) and \
-        max(zipf_frequency(base, lang) for lang in LANGS) >= GENERAL_ZIPF else None
+        max(zipf_frequency(base, lang) for lang in langs()) >= GENERAL_ZIPF else None
     first_at = c.first[term][0]
     arrived = sum(1 for at, _ in c.users.get(term, {}).values() if (at - first_at).days < ARRIVAL_DAYS)
     label = ("variant of a general word" if variant else
