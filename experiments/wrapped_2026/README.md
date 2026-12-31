@@ -1,8 +1,8 @@
-# 2026 Wrapped (special edition, private draft)
+# 2026 Wrapped (special edition)
 
 The admins asked on 2026-12-31 for an annual retrospective, built quickly from the existing infrastructure and
-reviewed privately before anything is posted. This directory builds it. Nothing here posts to Discord, and nothing
-here is imported by runtime code.
+reviewed privately before anything is posted. This directory builds and posts it; nothing here is imported by
+runtime code. The public edition went to the wrapped channel at 22:00 KST on 31 December 2026.
 
 ## What it builds
 

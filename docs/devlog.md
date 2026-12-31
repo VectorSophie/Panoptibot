@@ -747,3 +747,8 @@ The narrator's background on the server and the list of languages used to judge 
 the GPU host's private env file instead of the code. The admins allowed training on derived labels, per model,
 with weights kept on the GPU host and retrained on a schedule after deletions and opt-outs; nothing has been
 trained yet.
+
+## 2026-12-31, the 2026 Wrapped posted
+
+A timer rebuilt the public edition at 21:50 KST from cached screens and posted its ten messages to the wrapped
+channel at 22:00, pings off. Its figures say they run to 21:50 on 31 December, so nothing claims the full year.

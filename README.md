@@ -52,7 +52,7 @@ member who opts out is removed from everything, including what the bot has alrea
 | Conversations | Live, nightly. The last 30 days are reconstructed every night; older history is being added in stages. |
 | `/recall` | Live for admins, with reranking by a local model when it is free. |
 | The Weekly Observer | Private drafts under the admins' review. Nothing is posted yet. |
-| 2026 Wrapped | Built and previewed in the admin channel; posting to the server is the admins' call. |
+| 2026 Wrapped | Posted to the wrapped channel on 31 December 2026 at 22:00 KST. |
 | `/wrapped` for members | Being built: rows and drawing done; private review copies of every member come first ([architecture](docs/architecture.md#planned-individual-wrapped)). |
 | Lore, Chronicle, Culture Atlas, discoveries | Private reports for the admins. |
 | Training on the server's messages | Allowed per model (weights stay on the GPU host); nothing trained yet. |
