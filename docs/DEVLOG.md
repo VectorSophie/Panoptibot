@@ -702,3 +702,22 @@ and reviews now live in one record: [decisions.md](decisions.md).
   day. No references from drafts, baselines or the Chronicle point to a retired conversation. The vLLM load sampler
   recorded nothing during the nightly (the metrics port did not answer), so the busy threshold is still untested
   against real contention.
+
+## 2026-12-31, the 2026 Wrapped special edition
+
+The admins put the engineering milestones on hold for an annual retrospective, built from what already exists
+and reviewed privately before anything is posted. [experiments/wrapped_2026](../experiments/wrapped_2026/README.md)
+builds it on the GPU host in about forty seconds once screens are cached: statistics from the whole observation
+archive (every day of 2026 is observed; the conversation graph is not relied on), about ten Discord-ready
+messages with charts sized for a phone, and a self-contained review copy with the exact message texts, chart
+downloads, an evidence section per card, coverage notes and a supplement.
+
+All text is fixed captions filled in from computed values; the local model only screens. Every quoted message
+and three uses of every expression shown go through the Observer's screen with their neighbours and the
+severe-dissent rule; about a third of the candidates survive, and a card quotes only candidates whose every line
+passed. The first vocabulary pass let through expressions the local model reads as ordinary words (misspellings,
+elongations) and slang; the lore report's classifier now filters them: the server's own vocabulary is limited to
+expressions the model does not recognise, and arrivals and departures exclude general and foreign words. Term
+samples were first drawn in set order, so every run re-screened them; they are now seeded per expression from a
+fixed window and a rerun screens nothing. Before midnight KST the edition calls itself provisional; the refresh
+after the cutoff is the same command, which screens the year's last messages and adds the closing card.
