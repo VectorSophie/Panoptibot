@@ -9,8 +9,8 @@ Do not open a public issue, pull request or discussion for a suspected vulnerabi
 Include the version or commit, your platform, the steps to reproduce and what you expected to happen.
 
 Only you and the repository's maintainers can see the report. No response time is promised. A confirmed
-problem is fixed in private and disclosed in a GitHub security advisory once a fixed version is available;
-the advisory credits the reporter unless they ask not to be named.
+problem is fixed in private and disclosed in a GitHub security advisory once the fix is merged; the
+advisory credits the reporter unless they ask not to be named.
 
 ## Supported versions
 
