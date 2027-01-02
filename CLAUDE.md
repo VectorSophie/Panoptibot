@@ -39,7 +39,9 @@ dev/check.sh                       # tests, compile, entry points, build, doc li
   `dev/privacy_check.py --tree`.
 - Without `TEST_DATABASE_URL` the database tests are skipped (99 of 270 at cc52373); point it at a scratch Postgres
   to run them all. Without the maintainer's private word lists the privacy step fails; on a machine that never sees
-  server data run `PRIVACY_LISTS_OPTIONAL=1 dev/check.sh` (the generic rules still apply).
+  server data run `PRIVACY_LISTS_OPTIONAL=1 dev/check.sh` (the generic rules still apply). The pre-commit and
+  pre-push hooks run the same check and need the same variable there; a change pushed that way has not been checked
+  against the private lists, so say so in the pull request.
 - Work on a branch and open a pull request against `master`. Describe what changed and how you tested it (the
   `dev/check.sh` run, with or without a database). The maintainer reviews pull requests and merges them; there is
   no other reviewer.
