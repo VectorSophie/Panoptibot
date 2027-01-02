@@ -103,3 +103,4 @@ The bot needs the Message Content and Server Members intents. Production setup, 
 - [Research](docs/research.md): what is being explored, what did not work, open questions.
 - [Decisions](docs/decisions.md): what the admins have approved and what waits on them.
 - [Devlog](docs/devlog.md): the history, newest at the bottom.
+- [Contributing](CLAUDE.md#proposing-a-change): the checks a change must pass and how it is proposed and merged.
